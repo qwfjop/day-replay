@@ -1,0 +1,22 @@
+.replay { color: var(--st-text-color, #243244); font-size: .9rem; }
+.replay-tools { display: flex; flex-wrap: wrap; gap: .45rem; }
+.replay-tools button {
+  border: 1px solid var(--st-border-color, #b8c1cc);
+  border-radius: .5rem; padding: .38rem .7rem;
+  background: var(--st-background-color, white); color: inherit; cursor: pointer;
+}
+.replay-tools button[aria-pressed="true"] { background: #17665a; color: white; }
+.replay-tools button:disabled { opacity: .55; cursor: default; }
+.replay-map { height: 465px; border-radius: .65rem; background: #e6edf1; }
+.replay-map.is-drawing { cursor: crosshair; }
+.replay-hint, .replay-status { margin: .45rem 0; min-height: 1.25em; }
+.replay-time { margin: .7rem .1rem .2rem; }
+.replay-label { display: flex; gap: .55rem; align-items: center; margin-bottom: .35rem; }
+.replay-label output { font-weight: 650; font-variant-numeric: tabular-nums; }
+.replay-bands { height: 8px; border-radius: 6px; background: #e3eaf1; position: relative; overflow: hidden; }
+.replay-bands i { position: absolute; inset-block: 0; background: #376add; min-width: 2px; }
+.replay-bands i.stay { background: #8b5cf6; }
+.replay-time input { width: 100%; margin: .25rem 0 0; accent-color: #087e70; }
+.replay-ticks { display: flex; justify-content: space-between; font-size: .74rem; font-variant-numeric: tabular-nums; }
+
+.replay-map.is-drawing { touch-action: none; }

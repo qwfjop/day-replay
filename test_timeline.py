@@ -1,0 +1,244 @@
+from datetime import date
+from io import BytesIO
+import json
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from app import (
+    GeocodeJob,
+    aggregate_place_visits,
+    analyze_day,
+    build_markdown_log,
+    build_stops_csv,
+    coord_key,
+    detect_stops,
+    haversine_meters,
+    load_day,
+    lookup_nominatim,
+    lookup_nominatim_public,
+    read_track,
+    run_geocode_job,
+    sample_uploads,
+    split_route,
+)
+
+
+class TimelineTests(unittest.TestCase):
+    def setUp(self):
+        self.gpx = b"""<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk>
+        <trkseg>
+          <trkpt lat="37.1" lon="127.1"><time>2026-12-10T14:59:00Z</time></trkpt>
+          <trkpt lat="37.2" lon="127.2"><time>2026-12-10T15:01:00Z</time></trkpt>
+        </trkseg>
+        <trkseg><trkpt lat="37.3" lon="127.3"/></trkseg>
+        </trk></gpx>"""
+
+    def test_gpx_splits_at_local_midnight_and_keeps_untimed_segment(self):
+        route = split_route(read_track(self.gpx))
+        self.assertEqual(set(route), {date(2026, 12, 10), date(2026, 12, 11), None})
+        self.assertEqual(route[date(2026, 12, 11)][0][0].timestamp.strftime("%H:%M"), "00:01")
+        self.assertEqual(route[None][0][0].coordinate, (37.3, 127.3))
+
+    def test_malformed_gpx_reports_error(self):
+        tracks, errors = load_day(("bad.gpx", b"<gpx>"))
+        self.assertEqual(tracks, [])
+        self.assertEqual(len(errors), 1)
+
+    def test_private_nominatim_uses_authenticated_https(self):
+        endpoint = "https://nominatim.example/reverse"
+        coordinate = (37.52, 126.98)
+        payload = {"category": "building", "name": "샘플 건물"}
+        with patch("app.HTTPSConnection") as connect:
+            connection = connect.return_value
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(payload).encode()
+            self.assertEqual(lookup_nominatim(coordinate, endpoint, token="test-token"), "샘플 건물")
+            connect.assert_called_once_with("nominatim.example", None, timeout=5)
+            method, selector = connection.request.call_args.args
+            self.assertEqual(method, "GET")
+            self.assertEqual(
+                parse_qs(urlsplit(selector).query),
+                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"]},
+            )
+            self.assertEqual(connection.request.call_args.kwargs["headers"]["Authorization"], "Bearer test-token")
+            with self.assertRaises(ValueError):
+                lookup_nominatim(coordinate, "https://nominatim.openstreetmap.org/reverse", token="test-token")
+            connect.assert_called_once()
+
+    def test_nominatim_sample_lookup_uses_an_identified_request_and_caches_result(self):
+        endpoint = "https://nominatim.example/reverse"
+        payload = {"category": "historic", "name": "샘플 건물", "display_name": "샘플 주소"}
+        lookup_nominatim_public.clear()
+        with patch("app.urlopen", return_value=BytesIO(json.dumps(payload).encode())) as open_url:
+            for _ in range(2):
+                self.assertEqual(lookup_nominatim_public((37.52, 126.98), endpoint), "샘플 건물")
+            open_url.assert_called_once()
+            request = open_url.call_args.args[0]
+            self.assertEqual(request.get_header("User-agent"), "DayReplay-GPX-SKKU/1.0")
+            self.assertEqual(
+                parse_qs(urlsplit(request.full_url).query),
+                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"]},
+            )
+
+    def test_haversine_distance_is_accurate(self):
+        dist = haversine_meters((37.5759, 126.9769), (37.5849, 126.9769))
+        self.assertAlmostEqual(dist, 1000.0, delta=15.0)
+
+    def test_demo_multiday_analytics_stops_and_exports(self):
+        segments, errors = load_day(sample_uploads())
+        self.assertEqual(errors, [])
+        total_points = sum(len(seg) for seg in segments)
+        self.assertGreaterEqual(total_points, 9500)
+        self.assertLessEqual(total_points, 10500)
+        route_days = split_route(segments)
+        self.assertEqual(
+            set(route_days),
+            {date(2026, 12, d) for d in range(1, 8)},
+        )
+
+        day5_stats = analyze_day(route_days[date(2026, 12, 5)], stop_min_minutes=2.0)
+        self.assertGreater(day5_stats.distance_km, 2.0)
+        self.assertGreater(day5_stats.moving_seconds, 0)
+        self.assertGreater(day5_stats.stopped_seconds, 0)
+        self.assertGreaterEqual(len(day5_stats.stops), 2)
+        self.assertGreater(day5_stats.mode_minutes["Walking"], 0)
+        self.assertGreater(day5_stats.mode_minutes["Transit"], 0)
+
+        day4_stats = analyze_day(route_days[date(2026, 12, 4)], stop_min_minutes=2.0)
+        self.assertGreater(day4_stats.mode_minutes["Cycling"], 0)
+
+        md = build_markdown_log(date(2026, 12, 5), day5_stats)
+        self.assertIn("# Day Replay 이동 기록 — 2026-12-05", md)
+        self.assertNotIn("고도", md)
+        csv_text = build_stops_csv(date(2026, 12, 5), day5_stats)
+        self.assertIn("stop_no,day,start,end,duration_min,lat,lon", csv_text)
+
+    def test_full_route_export_preserves_endpoints(self):
+        segments, errors = load_day(sample_uploads())
+        self.assertFalse(errors)
+        day_segments = split_route(segments)[date(2026, 12, 5)]
+        from app import export_gpx
+        exported = read_track(export_gpx(day_segments))
+        for original, restored in zip(day_segments, exported):
+            self.assertEqual(len(original), len(restored))
+            for index in (0, -1):
+                self.assertEqual(original[index].timestamp, restored[index].timestamp)
+                self.assertAlmostEqual(original[index].coordinate[0], restored[index].coordinate[0], places=6)
+
+    def test_mobile_timeline_formats_and_midnight_visit(self):
+        android = {"semanticSegments": [{"startTime": "2026-12-05T23:50:00+09:00",
+            "endTime": "2026-12-06T00:10:00+09:00",
+            "visit": {"topCandidate": {"placeLocation": {"latLng": "37.5°, 127.0°"}}}}]}
+        iphone = [{"startTime": "2026-12-05T08:00:00+09:00", "endTime": "2026-12-05T09:00:00+09:00",
+            "timelinePath": [{"point": "geo:37.50,127.00", "durationMinutesOffsetFromStartTime": "5"},
+                             {"point": "geo:37.51,127.00", "durationMinutesOffsetFromStartTime": "10"}]}]
+        tracks, errors = load_day([("android.json", json.dumps(android).encode()),
+                                   ("ios.json", json.dumps(iphone).encode()), ("invalid.json", b"{}")])
+        self.assertEqual(len(errors), 1)
+        days = split_route(tracks)
+        first, second = date(2026, 12, 5), date(2026, 12, 6)
+        self.assertEqual(days[first][0][0].timestamp.strftime("%H:%M"), "08:05")
+        self.assertAlmostEqual(analyze_day(days[first]).stops[0].duration_seconds, 600, places=2)
+        self.assertEqual(analyze_day(days[second]).stops[0].duration_seconds, 600)
+        self.assertEqual(analyze_day(days[second]).distance_km, 0)
+        places, _ = aggregate_place_visits(days, 2, {coord_key((37.5, 127.0)): "샘플 장소"})
+        self.assertEqual(places[0]["방문 횟수"], 1)
+        self.assertEqual(places[0]["방문 일수"], 2)
+
+    def test_google_partial_path_preserves_uncovered_trip_endpoints(self):
+        records = [
+            {"startTime": "2026-12-05T23:00:00+09:00", "endTime": "2026-12-06T01:00:00+09:00",
+             "activity": {"start": {"latLng": "37.5°, 127.0°"}, "end": {"latLng": "37.7°, 127.2°"}}},
+            {"timelinePath": [{"point": "37.6°, 127.1°", "time": "2026-12-05T23:30:00+09:00"}]},
+        ]
+        segments, errors = load_day(("timeline.json", json.dumps(records).encode()))
+        self.assertFalse(errors)
+        days = split_route(segments)
+        self.assertEqual(days[date(2026, 12, 6)][0][0].coordinate, (37.7, 127.2))
+        self.assertEqual(analyze_day(days[date(2026, 12, 5)]).distance_km, 0)
+
+    def test_area_search_includes_boundary_and_multiple_dates(self):
+        from app import search_area
+        segments = read_track(self.gpx)
+        rows = search_area(split_route(segments), [[37.1, 127.1], [37.1, 127.3], [37.3, 127.3], [37.3, 127.1]])
+        self.assertEqual([row["day"] for row in rows], [date(2026, 12, 10), date(2026, 12, 11)])
+        self.assertEqual([row["count"] for row in rows], [1, 1])
+
+
+    def test_detect_stops_respects_duration_threshold(self):
+        segments, _ = load_day(sample_uploads())
+        day5 = split_route(segments)[date(2026, 12, 5)]
+        short_thresh = detect_stops(day5, min_duration_s=120.0)
+        long_thresh = detect_stops(day5, min_duration_s=600.0)
+        self.assertGreaterEqual(len(short_thresh), len(long_thresh))
+
+    def test_coord_key_deduplicates_nearby_coordinates(self):
+        self.assertEqual(coord_key((37.58112, 126.97812)), coord_key((37.58114, 126.97814)))
+        self.assertNotEqual(coord_key((37.5811, 126.9781)), coord_key((37.5826, 126.9830)))
+
+    def test_aggregate_place_visits_ranks_by_visits_then_stay_time(self):
+        segments, _ = load_day(sample_uploads())
+        route_days = split_route(segments)
+        day5_stops = detect_stops(route_days[date(2026, 12, 5)], min_duration_s=120.0)
+        day4_stops = detect_stops(route_days[date(2026, 12, 4)], min_duration_s=120.0)
+        place_map = {
+            coord_key(day5_stops[0].coordinate): "단골 카페",
+            coord_key(day5_stops[1].coordinate): None,
+            coord_key(day4_stops[0].coordinate): "단골 카페",
+        }
+        rows, unresolved = aggregate_place_visits(route_days, 2.0, place_map)
+        self.assertGreater(unresolved, 0)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["장소명"], "단골 카페")
+        self.assertGreaterEqual(rows[0]["방문 횟수"], 2)
+        self.assertGreaterEqual(rows[0]["방문 일수"], 2)
+        self.assertEqual(rows[0]["최근 방문일"], "2026-12-06")
+        self.assertTrue(rows[0]["지도 링크"].startswith("https://www.openstreetmap.org/?mlat="))
+        self.assertIn("#map=18/", rows[0]["지도 링크"])
+
+    def test_geocode_job_prioritizes_completes_and_respects_cancel(self):
+        k1, k2, k3 = (37.58, 126.97), (37.58, 126.98), (37.53, 126.94)
+        job = GeocodeJob(
+            job_key=("test",),
+            provider="공개 Nominatim",
+            endpoint="https://nominatim.example/reverse",
+            local=False,
+            token="",
+            total=3,
+            queue=[(k1, k1), (k2, k2), (k3, k3)],
+        )
+        job.prioritize([k3])
+        order = []
+
+        def fake_lookup(coord, endpoint, *, local=False, token=""):
+            order.append(coord)
+            return f"장소-{len(order)}"
+
+        with patch("app.lookup_nominatim_worker", side_effect=fake_lookup):
+            run_geocode_job(job)
+
+        completed, total, results, errors, done = job.snapshot()
+        self.assertEqual((completed, total, errors, done), (3, 3, 0, True))
+        self.assertEqual(order[0], k3)
+        self.assertEqual(results[k3], "장소-1")
+
+        cancelled = GeocodeJob(
+            job_key=("cancel",),
+            provider="공개 Nominatim",
+            endpoint="https://nominatim.example/reverse",
+            local=False,
+            token="",
+            total=2,
+            queue=[(k1, k1), (k2, k2)],
+        )
+        cancelled.cancel.set()
+        with patch("app.lookup_nominatim_worker", side_effect=fake_lookup) as mock_fn:
+            run_geocode_job(cancelled)
+            mock_fn.assert_not_called()
+        self.assertFalse(cancelled.done)
+
+
+if __name__ == "__main__":
+    unittest.main()

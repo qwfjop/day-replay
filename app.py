@@ -1,0 +1,1753 @@
+"""Day Replay — Location History Explorer."""
+
+from bisect import bisect_left
+import csv
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+import hashlib
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from io import StringIO
+from itertools import groupby
+import json
+import math
+import os
+from pathlib import Path
+import random
+from threading import Event, Lock, Thread
+from time import monotonic, sleep
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+from xml.etree.ElementTree import ParseError
+from zoneinfo import ZoneInfo
+
+import altair as alt
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
+import pandas as pd
+import streamlit as st
+
+
+# ---------------------------------------------------------------------------
+# Data Models, GPX Parsing & Analytics
+# ---------------------------------------------------------------------------
+
+SEOUL = ZoneInfo("Asia/Seoul")
+MODE_LABELS = {"Stopped": "정지", "Walking": "도보", "Cycling": "자전거", "Transit": "차량 이동"}
+MODES = tuple(MODE_LABELS)
+EARTH_RADIUS_M = 6371000.0
+MAX_VALID_SPEED_KMH = 150.0
+NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
+NOMINATIM_POLICY_URL = "https://operations.osmfoundation.org/policies/nominatim/"
+PUBLIC_NOMINATIM_STOP_LIMIT = 10
+
+
+@dataclass(frozen=True)
+class TrackPoint:
+    coordinate: tuple[float, float]
+    timestamp: datetime | None
+    elevation: float | None = None
+    kind: str = "path"
+    visit_start: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Stop:
+    start: datetime
+    end: datetime
+    duration_seconds: float
+    coordinate: tuple[float, float]
+    point_count: int
+    visit_start: datetime | None = None
+
+
+@dataclass(frozen=True)
+class DayStats:
+    distance_km: float
+    elapsed_seconds: float
+    moving_seconds: float
+    stopped_seconds: float
+    avg_moving_kmh: float
+    max_speed_kmh: float
+    mode_minutes: dict[str, float]
+    profile: list[dict]
+    stops: list[Stop]
+
+
+def local_time(timestamp):
+    if timestamp.tzinfo is None:
+        return timestamp.replace(tzinfo=SEOUL)
+    return timestamp.astimezone(SEOUL)
+
+
+def read_track(data):
+    root = ElementTree.fromstring(data)
+    if root.tag.rsplit("}", 1)[-1] != "gpx":
+        raise ValueError("GPX 형식의 파일을 선택하세요.")
+    segments = []
+    for segment in root.findall("./{*}trk/{*}trkseg"):
+        points = []
+        for node in segment.findall("./{*}trkpt"):
+            try:
+                lat, lon = float(node.attrib["lat"]), float(node.attrib["lon"])
+            except (KeyError, ValueError):
+                continue
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                continue
+            stamp = node.findtext("{*}time", "").strip()
+            if stamp.endswith("Z"):
+                stamp = stamp[:-1] + "+00:00"
+            try:
+                timestamp = local_time(datetime.fromisoformat(stamp)) if stamp else None
+            except ValueError:
+                timestamp = None
+            ele_text = node.findtext("{*}ele", "").strip()
+            try:
+                elevation = float(ele_text) if ele_text else None
+            except ValueError:
+                elevation = None
+            points.append(TrackPoint((lat, lon), timestamp, elevation))
+        if points:
+            segments.append(points)
+    if not segments:
+        raise ValueError("GPX 파일에서 경로 기록점을 찾지 못했습니다.")
+    return segments
+
+
+def split_route(segments):
+    days: dict[date | None, list[list[TrackPoint]]] = {}
+    for segment in segments:
+        for day, points in groupby(segment, key=lambda point: day_of(point.timestamp)):
+            days.setdefault(day, []).append(list(points))
+    return days
+
+
+def day_of(timestamp):
+    return timestamp.date() if timestamp is not None else None
+
+
+def load_day(uploaded_files):
+    tracks, errors = [], []
+    if not uploaded_files:
+        return tracks, errors
+
+    if isinstance(uploaded_files, tuple) and len(uploaded_files) == 2 and isinstance(uploaded_files[0], str):
+        files = [uploaded_files]
+    else:
+        files = list(uploaded_files)
+
+    for name, data in files:
+        try:
+            reader = read_google_timeline if Path(name).suffix.lower() == ".json" else read_track
+            tracks.extend(reader(data))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            errors.append(f"{name} · JSON 파일을 읽을 수 없습니다.")
+        except ValueError as error:
+            errors.append(f"{name} · {error}")
+        except (ParseError, DefusedXmlException):
+            errors.append(f"{name} · GPX 파일을 읽을 수 없습니다.")
+
+    unique = list(dict.fromkeys(tuple(segment) for segment in tracks))
+    latest = datetime.max.replace(tzinfo=SEOUL)
+    unique.sort(key=lambda segment: next((point.timestamp for point in segment if point.timestamp), latest))
+    return [list(segment) for segment in unique], errors
+
+
+def google_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return local_time(datetime.fromisoformat(value.replace("Z", "+00:00")))
+    except (ValueError, OverflowError):
+        return None
+
+
+def google_coordinate(value):
+    if isinstance(value, dict):
+        value = value.get("latLng")
+    if not isinstance(value, str):
+        return None
+    try:
+        latitude, longitude = (float(part.strip()) for part in value.removeprefix("geo:").replace("°", "").split(","))
+    except ValueError:
+        return None
+    if -90 <= latitude <= 90 and -180 <= longitude <= 180:
+        return latitude, longitude
+    return None
+
+
+def read_google_timeline(data):
+    payload = json.loads(data.decode("utf-8-sig"))
+    records = payload.get("semanticSegments") if isinstance(payload, dict) else payload
+    if not isinstance(records, list):
+        raise ValueError("Google 지도 앱에서 내보낸 타임라인 JSON을 선택하세요.")
+
+    paths, visits, activities = [], [], []
+    seen_points = set()
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        start, end = google_time(record.get("startTime")), google_time(record.get("endTime"))
+        path = []
+        raw_path = record.get("timelinePath")
+        if isinstance(raw_path, list):
+            for item in raw_path:
+                if not isinstance(item, dict):
+                    continue
+                coordinate = google_coordinate(item.get("point"))
+                when = google_time(item.get("time"))
+                if when is None and start is not None:
+                    try:
+                        when = start + timedelta(minutes=float(item["durationMinutesOffsetFromStartTime"]))
+                    except (KeyError, ValueError, TypeError, OverflowError):
+                        pass
+                if coordinate and when is not None:
+                    point = TrackPoint(coordinate, when)
+                    if point not in seen_points:
+                        seen_points.add(point)
+                        path.append(point)
+        if path:
+            paths.append(sorted(path, key=lambda point: point.timestamp))
+
+        visit = record.get("visit")
+        if isinstance(visit, dict) and start and end and start <= end:
+            candidate = visit.get("topCandidate")
+            coordinate = google_coordinate(candidate.get("placeLocation")) if isinstance(candidate, dict) else None
+            if coordinate:
+                part_start = start
+                while part_start.date() < end.date():
+                    midnight = datetime.combine(part_start.date() + timedelta(days=1), datetime.min.time(), SEOUL)
+                    last = midnight - timedelta(microseconds=1)
+                    visits.append([TrackPoint(coordinate, part_start, kind="visit", visit_start=start), TrackPoint(coordinate, last, kind="visit", visit_start=start)])
+                    part_start = midnight
+                if part_start < end or part_start == start:
+                    visits.append([TrackPoint(coordinate, part_start, kind="visit", visit_start=start), TrackPoint(coordinate, end, kind="visit", visit_start=start)])
+
+        activity = record.get("activity")
+        if isinstance(activity, dict) and start and end and start <= end:
+            endpoints = [
+                TrackPoint(coordinate, when, kind="activity")
+                for coordinate, when in (
+                    (google_coordinate(activity.get("start")), start),
+                    (google_coordinate(activity.get("end")), end),
+                )
+                if coordinate
+            ]
+            if endpoints:
+                activities.append(endpoints)
+
+    logged = sorted((point for path in paths for point in path), key=lambda point: point.timestamp)
+    path_times = [point.timestamp for point in logged]
+    for activity in activities:
+        uncovered = []
+        for point in activity:
+            index = bisect_left(path_times, point.timestamp)
+            nearby = logged[max(0, index - 1):index + 1]
+            if not any(
+                abs((other.timestamp - point.timestamp).total_seconds()) <= 120
+                and haversine_meters(other.coordinate, point.coordinate) <= 30
+                for other in nearby
+            ):
+                uncovered.append(point)
+        if uncovered:
+            paths.append(uncovered)
+
+    segments = paths + visits
+    if not segments:
+        raise ValueError("Google 타임라인에서 유효한 위치 기록을 찾지 못했습니다.")
+    return segments
+
+
+def search_area(route_days, vertices):
+    if not isinstance(vertices, list) or not 3 <= len(vertices) <= 100:
+        raise ValueError("영역에는 꼭짓점이 3개 이상 필요합니다.")
+    polygon = []
+    for point in vertices:
+        if not isinstance(point, list) or len(point) != 2:
+            raise ValueError("영역 좌표를 확인하세요.")
+        try:
+            lat, lon = map(float, point)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError("영역 좌표를 확인하세요.") from error
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("영역 좌표를 확인하세요.")
+        polygon.append((lat, lon))
+    edges = list(zip(polygon, polygon[1:] + polygon[:1]))
+    if abs(sum((ax - polygon[0][0]) * (by - polygon[0][1]) - (bx - polygon[0][0]) * (ay - polygon[0][1])
+               for (ax, ay), (bx, by) in edges)) < 1e-14:
+        raise ValueError("너비와 높이가 있는 영역을 그려 주세요.")
+
+    def contains(coordinate):
+        lat, lon = coordinate
+        inside = False
+        for (a_lat, a_lon), (b_lat, b_lon) in edges:
+            cross = (lat - a_lat) * (b_lon - a_lon) - (lon - a_lon) * (b_lat - a_lat)
+            if abs(cross) < 1e-12 and min(a_lat, b_lat) <= lat <= max(a_lat, b_lat) and min(a_lon, b_lon) <= lon <= max(a_lon, b_lon):
+                return True
+            if (a_lat > lat) != (b_lat > lat):
+                crossing = a_lon + (b_lon - a_lon) * (lat - a_lat) / (b_lat - a_lat)
+                if lon < crossing:
+                    inside = not inside
+        return inside
+
+    rows = []
+    for day in sorted(day for day in route_days if day is not None):
+        points = sorted(
+            {point for segment in route_days[day] for point in segment if point.timestamp and contains(point.coordinate)},
+            key=lambda point: (point.timestamp, point.coordinate),
+        )
+        if points:
+            rows.append({"day": day, "start": points[0].timestamp, "end": points[-1].timestamp,
+                         "count": len(points), "coordinates": list(dict.fromkeys(point.coordinate for point in points))})
+    return rows
+
+
+def haversine_meters(coord1, coord2):
+    lat1, lon1 = map(math.radians, coord1)
+    lat2, lon2 = map(math.radians, coord2)
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 2 * EARTH_RADIUS_M * math.asin(min(1.0, math.sqrt(a)))
+
+
+def detect_stops(segments, max_radius_m=30.0, min_duration_s=120.0):
+    stops, explicit_visits = [], []
+    for segment in segments:
+        if segment[0].kind == "visit":
+            visit = _cluster_to_stop(segment, 0)
+            if visit is not None:
+                explicit_visits.append(visit)
+            continue
+        if segment[0].kind == "activity":
+            continue
+        timed = [point for point in segment if point.timestamp is not None]
+        if len(timed) < 2:
+            continue
+        cluster = [timed[0]]
+        for point in timed[1:]:
+            if haversine_meters(cluster[0].coordinate, point.coordinate) <= max_radius_m:
+                cluster.append(point)
+            else:
+                stop = _cluster_to_stop(cluster, min_duration_s)
+                if stop is not None:
+                    stops.append(stop)
+                cluster = [point]
+        stop = _cluster_to_stop(cluster, min_duration_s)
+        if stop is not None:
+            stops.append(stop)
+    stops.sort(key=lambda stop: stop.start)
+    stops = [
+        stop for stop in stops
+        if not any(stop.start < visit.end and visit.start < stop.end
+                   and haversine_meters(stop.coordinate, visit.coordinate) <= max_radius_m
+                   for visit in explicit_visits)
+    ]
+    return sorted(stops + explicit_visits, key=lambda stop: stop.start)
+
+
+def _cluster_to_stop(cluster, min_duration_s):
+    if len(cluster) < 2:
+        return None
+    duration = (cluster[-1].timestamp - cluster[0].timestamp).total_seconds()
+    if duration < min_duration_s:
+        return None
+    avg_lat = sum(point.coordinate[0] for point in cluster) / len(cluster)
+    avg_lon = sum(point.coordinate[1] for point in cluster) / len(cluster)
+    return Stop(
+        start=cluster[0].timestamp,
+        end=cluster[-1].timestamp,
+        duration_seconds=duration,
+        coordinate=(avg_lat, avg_lon),
+        point_count=len(cluster),
+        visit_start=cluster[0].visit_start,
+    )
+
+
+def classify_mode(speed_kmh):
+    if speed_kmh < 1.0:
+        return "Stopped"
+    if speed_kmh < 7.0:
+        return "Walking"
+    if speed_kmh < 20.0:
+        return "Cycling"
+    return "Transit"
+
+
+def merge_intervals(intervals):
+    merged = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0):
+    distance_m = 0.0
+    moving_seconds = 0.0
+    stopped_seconds = 0.0
+    max_speed_kmh = 0.0
+    mode_seconds = {mode: 0.0 for mode in MODES}
+    profile = []
+    all_times = []
+    explicit_stays = merge_intervals(
+        (segment[0].timestamp, segment[-1].timestamp)
+        for segment in segments if segment[0].kind == "visit"
+    )
+    stay_ends = [end for _, end in explicit_stays]
+    stationary_intervals = list(explicit_stays)
+
+    for segment in segments:
+        for point in segment:
+            if point.timestamp is not None:
+                all_times.append(point.timestamp)
+        if segment[0].kind != "path":
+            continue
+        for prev, curr in zip(segment, segment[1:]):
+            step_m = haversine_meters(prev.coordinate, curr.coordinate)
+            distance_m += step_m
+
+            if prev.timestamp is None or curr.timestamp is None:
+                continue
+            dt = (curr.timestamp - prev.timestamp).total_seconds()
+            if dt <= 0:
+                continue
+
+            speed_kmh = (step_m / dt) * 3.6
+            if speed_kmh > MAX_VALID_SPEED_KMH:
+                speed_kmh = 0.0
+
+            mode = classify_mode(speed_kmh)
+            if speed_kmh >= 1.0:
+                i = bisect_left(stay_ends, prev.timestamp)
+                observed_movement = dt
+                while i < len(explicit_stays) and explicit_stays[i][0] < curr.timestamp:
+                    start, end = explicit_stays[i]
+                    overlap = (min(end, curr.timestamp) - max(start, prev.timestamp)).total_seconds()
+                    observed_movement -= max(0.0, overlap)
+                    i += 1
+                mode_seconds[mode] += observed_movement
+                moving_seconds += observed_movement
+                if observed_movement > 0:
+                    max_speed_kmh = max(max_speed_kmh, speed_kmh)
+            else:
+                stationary_intervals.append((prev.timestamp, curr.timestamp))
+
+            profile.append(
+                {
+                    "time": curr.timestamp,
+                    "distance_km": round(distance_m / 1000.0, 3),
+                    "speed_kmh": round(speed_kmh, 2),
+                    "mode": mode,
+                }
+            )
+
+    stopped_seconds = sum((end - start).total_seconds() for start, end in merge_intervals(stationary_intervals))
+    mode_seconds["Stopped"] = stopped_seconds
+
+    elapsed_seconds = (max(all_times) - min(all_times)).total_seconds() if len(all_times) >= 2 else 0.0
+    distance_km = distance_m / 1000.0
+    avg_moving_kmh = (distance_km / (moving_seconds / 3600.0)) if moving_seconds > 0 else 0.0
+    mode_minutes = {mode: round(seconds / 60.0, 1) for mode, seconds in mode_seconds.items()}
+    stops = detect_stops(segments, max_radius_m=stop_radius_m, min_duration_s=stop_min_minutes * 60.0)
+
+    return DayStats(
+        distance_km=distance_km,
+        elapsed_seconds=elapsed_seconds,
+        moving_seconds=moving_seconds,
+        stopped_seconds=stopped_seconds,
+        avg_moving_kmh=avg_moving_kmh,
+        max_speed_kmh=max_speed_kmh,
+        mode_minutes=mode_minutes,
+        profile=profile,
+        stops=stops,
+    )
+
+
+def build_markdown_log(day, stats):
+    day_label = day.isoformat() if day is not None else "날짜 미상"
+    lines = [
+        f"# Day Replay 이동 기록 — {day_label}",
+        "",
+        "## 요약",
+        f"- **이동 거리** {stats.distance_km:.2f} km",
+        f"- **이동 시간 / 경과 시간** {stats.moving_seconds / 60:.0f}분 / {stats.elapsed_seconds / 60:.0f}분",
+        f"- **이동 중 평균 속도** {stats.avg_moving_kmh:.1f} km/h (최고 {stats.max_speed_kmh:.1f} km/h)",
+        f"- **체류 지점** {len(stats.stops)}곳 (정지 시간 {stats.stopped_seconds / 60:.0f}분)",
+    ]
+    lines.extend(["", "## 이동 유형별 시간 (추정)"])
+    for mode in MODES:
+        lines.append(f"- **{MODE_LABELS[mode]}** {stats.mode_minutes.get(mode, 0.0):.1f}분")
+
+    lines.extend(["", "## 체류 지점"])
+    if stats.stops:
+        for index, stop in enumerate(stats.stops, start=1):
+            mins = stop.duration_seconds / 60.0
+            lat, lon = stop.coordinate
+            lines.append(
+                f"{index}. **{stop.start:%H:%M}–{stop.end:%H:%M}** ({mins:.0f}분) "
+                f"— `{lat:.5f}, {lon:.5f}`"
+            )
+    else:
+        lines.append("- 현재 기준에 해당하는 체류 지점이 없습니다.")
+
+    return "\n".join(lines) + "\n"
+
+
+def build_stops_csv(day, stats):
+    day_label = day.isoformat() if day is not None else "Undated"
+    buffer = StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["stop_no", "day", "start", "end", "duration_min", "lat", "lon"])
+    for index, stop in enumerate(stats.stops, start=1):
+        writer.writerow(
+            [
+                index,
+                day_label,
+                stop.start.strftime("%H:%M:%S"),
+                stop.end.strftime("%H:%M:%S"),
+                round(stop.duration_seconds / 60.0, 1),
+                round(stop.coordinate[0], 6),
+                round(stop.coordinate[1], 6),
+            ]
+        )
+    return buffer.getvalue()
+
+
+def export_gpx(segments):
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<gpx version="1.1" creator="Day Replay"><trk>']
+    export_segments = [
+        part for segment in segments
+        for part in ([[point] for point in segment] if segment[0].kind == "activity" else [segment])
+    ]
+    for segment in export_segments:
+        lines.append("  <trkseg>")
+        for point in segment:
+            lat, lon = point.coordinate
+            parts = [f'    <trkpt lat="{lat:.6f}" lon="{lon:.6f}">']
+            if point.elevation is not None:
+                parts.append(f"<ele>{point.elevation:.1f}</ele>")
+            if point.timestamp is not None:
+                parts.append(f"<time>{point.timestamp.isoformat()}</time>")
+            parts.append("</trkpt>")
+            lines.append("".join(parts))
+        lines.append("  </trkseg>")
+    lines.append("</trk></gpx>")
+    return "\n".join(lines).encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Built-in Seven-Day Synthetic Sample (~10,000 GPX points)
+# ---------------------------------------------------------------------------
+
+def _build_gpx(points):
+    trkpts = [
+        f'<trkpt lat="{lat:.6f}" lon="{lon:.6f}">'
+        f"<ele>{ele:.1f}</ele>"
+        f"<time>{stamp.strftime('%Y-%m-%dT%H:%M:%S')}+09:00</time></trkpt>"
+        for lat, lon, ele, stamp in points
+    ]
+    return ("<gpx version='1.1'><trk><trkseg>" + "".join(trkpts) + "</trkseg></trk></gpx>").encode("utf-8")
+
+
+def _interpolate_move(points, start_time, start_coord, end_coord, start_ele, end_ele, duration_min, step_s, rng):
+    steps = max(1, int(round(duration_min * 60 / step_s)))
+    if not points:
+        points.append((start_coord[0], start_coord[1], start_ele, start_time))
+    for i in range(1, steps + 1):
+        frac = i / steps
+        jitter = 0.0 if i == steps else rng.uniform(-0.000012, 0.000012)
+        lat = start_coord[0] + (end_coord[0] - start_coord[0]) * frac + jitter
+        lon = start_coord[1] + (end_coord[1] - start_coord[1]) * frac + jitter
+        ele = start_ele + (end_ele - start_ele) * frac
+        points.append((lat, lon, ele, start_time + timedelta(seconds=i * step_s)))
+    return start_time + timedelta(seconds=steps * step_s)
+
+
+def _interpolate_stay(points, start_time, center_coord, ele, duration_min, step_s, rng):
+    steps = max(1, int(round(duration_min * 60 / step_s)))
+    for i in range(1, steps + 1):
+        lat = center_coord[0] + rng.uniform(-0.000035, 0.000035)
+        lon = center_coord[1] + rng.uniform(-0.000035, 0.000035)
+        points.append((lat, lon, ele, start_time + timedelta(seconds=i * step_s)))
+    return start_time + timedelta(seconds=steps * step_s)
+
+
+def sample_uploads():
+    rng = random.Random(42)
+    step_s = 10
+
+    # 7 verified landmarks (on land) + realistic transit waypoints
+    snu_kwanjeong = (37.4608, 126.9525)     # 서울대 관정관 (5 visits)
+    skku_myeongnyun = (37.5876, 126.9951)   # 성균관 명륜당 (4 visits)
+    gwanghwamun = (37.5730, 126.9769)       # 광화문광장 (3 visits)
+    ifc_mall = (37.5248, 126.9255)          # IFC몰 (2 visits)
+    assembly = (37.5324, 126.9142)          # 국회의사당 (2 visits)
+    children_park = (37.5485, 127.0802)     # 어린이대공원 (1 visit)
+    sungsimdang = (36.3277, 127.4273)       # 대전 성심당 (1 visit)
+
+    # Transit / bridge waypoints (no stops)
+    snu_stn = (37.4812, 126.9527)
+    hangang_br = (37.5175, 126.9590)
+    seoul_stn = (37.5547, 126.9707)
+    hyehwa_stn = (37.5821, 127.0019)
+    yeouido_stn = (37.5216, 126.9242)
+    wangsimni = (37.5615, 127.0377)
+    cheonan_asan = (36.7945, 127.1045)
+    daejeon_stn = (36.3325, 127.4342)
+
+    def build_day(start_dt, legs):
+        pts = []
+        t = start_dt
+        for kind, *args in legs:
+            if kind == "move":
+                c1, c2, e1, e2, mins = args
+                t = _interpolate_move(pts, t, c1, c2, e1, e2, mins, step_s, rng)
+            else:
+                c, e, mins = args
+                t = _interpolate_stay(pts, t, c, e, mins, step_s, rng)
+        return _build_gpx(pts)
+
+    # Day 1 (2026-12-01): 서울대 관정관 -> 광화문광장 -> 성균관 명륜당 (~1,429 pts)
+    d1 = build_day(
+        datetime(2026, 12, 1, 9, 0, 0),
+        [
+            ("move", snu_stn, snu_kwanjeong, 45.0, 120.0, 14),
+            ("stay", snu_kwanjeong, 120.0, 72),
+            ("move", snu_kwanjeong, hangang_br, 120.0, 22.0, 16),
+            ("move", hangang_br, gwanghwamun, 22.0, 34.0, 16),
+            ("stay", gwanghwamun, 34.0, 38),
+            ("move", gwanghwamun, hyehwa_stn, 34.0, 42.0, 10),
+            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
+            ("stay", skku_myeongnyun, 58.0, 60),
+        ],
+    )
+
+    # Day 2 (2026-12-02): 서울대 관정관 -> IFC몰 -> (자전거) 국회의사당 (~1,429 pts)
+    d2 = build_day(
+        datetime(2026, 12, 2, 10, 0, 0),
+        [
+            ("move", snu_stn, snu_kwanjeong, 45.0, 120.0, 14),
+            ("stay", snu_kwanjeong, 120.0, 76),
+            ("move", snu_kwanjeong, yeouido_stn, 120.0, 18.0, 20),
+            ("move", yeouido_stn, ifc_mall, 18.0, 18.0, 6),
+            ("stay", ifc_mall, 18.0, 56),
+            ("move", ifc_mall, assembly, 18.0, 20.0, 6),       # ~13 km/h cycling
+            ("stay", assembly, 20.0, 48),
+            ("move", assembly, yeouido_stn, 20.0, 18.0, 12),   # walking back
+        ],
+    )
+
+    # Day 3 (2026-12-03): 성균관 명륜당 -> 광화문광장 -> 서울대 관정관 (~1,429 pts)
+    d3 = build_day(
+        datetime(2026, 12, 3, 9, 30, 0),
+        [
+            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
+            ("stay", skku_myeongnyun, 58.0, 66),
+            ("move", skku_myeongnyun, gwanghwamun, 58.0, 34.0, 14),
+            ("stay", gwanghwamun, 34.0, 40),
+            ("move", gwanghwamun, hangang_br, 34.0, 22.0, 16),
+            ("move", hangang_br, snu_kwanjeong, 22.0, 120.0, 18),
+            ("stay", snu_kwanjeong, 120.0, 72),
+        ],
+    )
+
+    # Day 4 (2026-12-04): 서울대 관정관 -> IFC몰 -> (자전거) 국회의사당 (~1,429 pts)
+    d4 = build_day(
+        datetime(2026, 12, 4, 10, 30, 0),
+        [
+            ("move", snu_stn, snu_kwanjeong, 45.0, 120.0, 14),
+            ("stay", snu_kwanjeong, 120.0, 74),
+            ("move", snu_kwanjeong, yeouido_stn, 120.0, 18.0, 20),
+            ("move", yeouido_stn, ifc_mall, 18.0, 18.0, 6),
+            ("stay", ifc_mall, 18.0, 54),
+            ("move", ifc_mall, assembly, 18.0, 20.0, 6),       # ~13 km/h cycling
+            ("stay", assembly, 20.0, 52),
+            ("move", assembly, yeouido_stn, 20.0, 18.0, 12),
+        ],
+    )
+
+    # Day 5 (2026-12-05): 성균관 명륜당 -> 광화문광장 -> 서울대 관정관 (~1,429 pts)
+    d5 = build_day(
+        datetime(2026, 12, 5, 9, 0, 0),
+        [
+            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
+            ("stay", skku_myeongnyun, 58.0, 68),
+            ("move", skku_myeongnyun, gwanghwamun, 58.0, 34.0, 14),
+            ("stay", gwanghwamun, 34.0, 42),
+            ("move", gwanghwamun, hangang_br, 34.0, 22.0, 16),
+            ("move", hangang_br, snu_kwanjeong, 22.0, 120.0, 18),
+            ("stay", snu_kwanjeong, 120.0, 68),
+        ],
+    )
+
+    # Day 6 (2026-12-06): 성균관 명륜당 -> 어린이대공원 주말 나들이 (~1,429 pts)
+    d6 = build_day(
+        datetime(2026, 12, 6, 11, 0, 0),
+        [
+            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
+            ("stay", skku_myeongnyun, 58.0, 64),
+            ("move", skku_myeongnyun, wangsimni, 58.0, 28.0, 14),
+            ("move", wangsimni, children_park, 28.0, 35.0, 14),
+            ("stay", children_park, 35.0, 110),
+            ("move", children_park, wangsimni, 35.0, 28.0, 24),
+        ],
+    )
+
+    # Day 7 (2026-12-07): 서울역 -> KTX -> 대전 성심당 당일치기 (~1,429 pts)
+    d7 = build_day(
+        datetime(2026, 12, 7, 9, 0, 0),
+        [
+            ("move", seoul_stn, cheonan_asan, 32.0, 48.0, 42),      # ~122 km/h KTX
+            ("move", cheonan_asan, daejeon_stn, 48.0, 52.0, 30),    # ~118 km/h KTX
+            ("move", daejeon_stn, sungsimdang, 52.0, 55.0, 12),     # walking
+            ("stay", sungsimdang, 55.0, 72),
+            ("move", sungsimdang, daejeon_stn, 55.0, 52.0, 10),
+            ("move", daejeon_stn, cheonan_asan, 52.0, 48.0, 30),
+            ("move", cheonan_asan, seoul_stn, 48.0, 32.0, 42),
+        ],
+    )
+
+    return [
+        ("Day1_SNU_SKKU.gpx", d1),
+        ("Day2_SNU_Yeouido.gpx", d2),
+        ("Day3_SKKU_SNU.gpx", d3),
+        ("Day4_SNU_Yeouido.gpx", d4),
+        ("Day5_SKKU_SNU.gpx", d5),
+        ("Day6_SKKU_ChildrenPark.gpx", d6),
+        ("Day7_Daejeon_Sungsimdang.gpx", d7),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Streamlit UI (Home + Grouped Sidebar Navigation)
+# ---------------------------------------------------------------------------
+
+def upload_bytes(upload):
+    return upload.name, upload.getvalue()
+
+
+def format_minutes(seconds):
+    return f"{seconds / 60:.0f}분"
+
+
+def ensure_data_loaded():
+    if "active_segments" not in st.session_state:
+        segments, errors = load_day(sample_uploads())
+        st.session_state["active_source"] = "sample"
+        st.session_state["active_segments"] = segments
+        st.session_state["active_errors"] = errors
+    st.session_state.setdefault("stop_min_minutes", 2)
+
+
+def active_dataset_label():
+    if st.session_state["active_source"] == "sample":
+        return "샘플 기록 (서울·대전 7일치)"
+    return f"업로드한 파일 {len(st.session_state['upload_signature'])}개"
+
+
+def get_sorted_days(route_days):
+    days = set(route_days)
+    dates = sorted((d for d in days if d is not None), reverse=True)
+    if None in days:
+        dates.append(None)
+    return dates
+
+
+def dataset_key():
+    signature = st.session_state.get("upload_signature")
+    return hashlib.sha256(repr(signature).encode()).hexdigest() if signature else "sample"
+
+
+def timeline_selection_key(day):
+    return f"timeline-{dataset_key()}-{day}"
+
+
+def seconds_of_day(timestamp):
+    return timestamp.hour * 3600 + timestamp.minute * 60 + timestamp.second
+
+
+def route_map_component():
+    assets = Path(__file__).with_name("replay_map")
+    return st.components.v2.component(
+        "day_replay_map",
+        html=(assets / "index.html").read_text(encoding="utf-8"),
+        css=(assets / "leaflet.css").read_text(encoding="utf-8") + (assets / "style.css").read_text(encoding="utf-8"),
+        js=(assets / "leaflet.js").read_text(encoding="utf-8") + "\n" + (assets / "app.js").read_text(encoding="utf-8"),
+    )
+
+
+def select_area_day(row, day):
+    st.session_state["area_requested_day"] = row["day"]
+    st.session_state["area_focus"] = row
+    st.session_state[timeline_selection_key(day)] = None
+    st.session_state[timeline_selection_key(row["day"])] = None
+
+
+def show_map(route_days, day, stops, selection):
+    identity = dataset_key()
+    if st.session_state.get("area_dataset") != identity:
+        st.session_state["area_dataset"] = identity
+        for key in ("area_rows", "area_vertices", "area_focus", "area_error"):
+            st.session_state.pop(key, None)
+
+    segments = route_days[day]
+    routes = [
+        {"coords": [point.coordinate for point in segment] if segment[0].kind != "visit" else [],
+         "endpoints": segment[0].kind == "activity"}
+        for segment in segments
+    ]
+    bounds = [point.coordinate for segment in segments for point in segment]
+    if not bounds:
+        st.info("지도에 표시할 위치가 없습니다.")
+        return
+    timed = sorted({
+        (seconds_of_day(point.timestamp), *point.coordinate)
+        for segment in segments if segment[0].kind != "visit" for point in segment if point.timestamp
+    })
+    visits = []
+    bands = []
+    for segment in segments:
+        times = [seconds_of_day(point.timestamp) for point in segment if point.timestamp]
+        if not times:
+            continue
+        start, end = min(times), max(times)
+        if segment[0].kind == "visit":
+            visits.append([start, end, *segment[0].coordinate])
+        elif segment[0].kind == "path":
+            bands.append([start, end, False])
+    bands.extend([seconds_of_day(stop.start), seconds_of_day(stop.end), True] for stop in stops)
+    first = min(([timed[0][0]] if timed else []) + [visit[0] for visit in visits], default=None)
+
+    focus, focus_key = None, "overview"
+    area_focus = st.session_state.get("area_focus")
+    if selection:
+        kind, index = selection.split(":")
+        index = int(index)
+        if kind == "stop" and index < len(stops):
+            stop = stops[index]
+            focus = {"kind": kind, "index": index, "coords": [stop.coordinate], "second": seconds_of_day(stop.start)}
+        elif kind == "track" and index < len(segments):
+            segment = segments[index]
+            begin = next((point.timestamp for point in segment if point.timestamp), None)
+            focus = {"kind": kind, "index": index, "coords": routes[index]["coords"],
+                     "second": seconds_of_day(begin) if begin else None}
+        focus_key = selection
+    elif area_focus and area_focus["day"] == day:
+        focus = {"kind": "area", "coords": area_focus["coordinates"], "second": seconds_of_day(area_focus["start"])}
+        focus_key = f"area:{st.session_state.get('area_revision', 0)}"
+
+    result = route_map_component()(
+        key="route_map",
+        data={
+            "dataset": identity, "dayKey": f"{identity}:{day}:{[(stop.start.isoformat(), stop.end.isoformat()) for stop in stops]}",
+            "routes": routes, "stops": [stop.coordinate for stop in stops],
+            "bounds": bounds, "timed": timed, "visits": visits, "bands": bands, "first": first,
+            "focus": focus, "focusKey": focus_key, "vertices": st.session_state.get("area_vertices", []),
+        },
+        on_area_change=lambda: None,
+        on_overview_change=lambda: None,
+    )
+    if result.get("overview"):
+        st.session_state["area_focus"] = None
+        st.session_state["clear_timeline_selection"] = day
+        st.rerun()
+    area = result.get("area")
+    if isinstance(area, dict):
+        vertices = area.get("vertices")
+        st.session_state["area_focus"] = None
+        st.session_state["area_error"] = None
+        st.session_state["area_vertices"] = vertices
+        st.session_state["area_revision"] = st.session_state.get("area_revision", 0) + 1
+        try:
+            st.session_state["area_rows"] = search_area(route_days, vertices) if vertices else None
+        except ValueError as error:
+            st.session_state["area_rows"] = None
+            st.session_state["area_error"] = str(error)
+    if st.session_state.get("area_error"):
+        st.warning(st.session_state["area_error"])
+    rows = st.session_state.get("area_rows")
+    if rows is not None:
+        st.subheader("영역 검색 결과")
+        if not rows:
+            st.info("이 영역에서 기록을 찾지 못했습니다.")
+        for row in rows:
+            label = f"{row['day']:%Y-%m-%d} · {row['start']:%H:%M}–{row['end']:%H:%M} · 기록점 {row['count']}개"
+            st.button(label, key=f"area-row-{row['day']}", on_click=select_area_day, args=(row, day))
+    st.caption("파란색은 경로와 이동 끝점, 보라색은 체류 지점, 주황색은 선택 시각의 위치입니다.")
+
+
+def render_kpis(stats):
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        with st.container(border=True):
+            st.metric("이동 거리", f"{stats.distance_km:.2f} km")
+    with c2:
+        with st.container(border=True):
+            st.metric(
+                "이동 시간",
+                format_minutes(stats.moving_seconds),
+                delta=f"전체 {format_minutes(stats.elapsed_seconds)}",
+                delta_color="off",
+            )
+    with c3:
+        with st.container(border=True):
+            pace = f"{60 / stats.avg_moving_kmh:.1f}분/km" if stats.avg_moving_kmh > 0 else "—"
+            st.metric("이동 중 평균 속도", f"{stats.avg_moving_kmh:.1f} km/h", delta=pace, delta_color="off")
+    with c4:
+        with st.container(border=True):
+            st.metric(
+                "체류 지점",
+                f"{len(stats.stops)}곳",
+                delta=f"정지 {format_minutes(stats.stopped_seconds)}",
+                delta_color="off",
+            )
+
+
+def render_analysis_controls(show_day_picker=True):
+    ensure_data_loaded()
+    segments = st.session_state["active_segments"]
+    errors = st.session_state["active_errors"]
+    for error in errors:
+        st.warning(error)
+    if not segments:
+        st.info("불러온 위치 기록이 없습니다. **홈**에서 샘플 기록을 선택하거나 GPX·Google 타임라인 JSON을 올려 주세요.")
+        return None, None, None, None
+
+    route_days = split_route(segments)
+    dates = get_sorted_days(route_days)
+    if not dates:
+        st.info("불러온 파일에 경로 기록점이 없습니다.")
+        return None, None, None, None
+
+    with st.container(border=True):
+        if show_day_picker:
+            date_col, stop_col = st.columns(2)
+            with date_col:
+                requested_day = st.session_state.pop("area_requested_day", st.session_state.get("selected_day"))
+                if requested_day in dates:
+                    st.session_state["analysis_date"] = requested_day
+                elif st.session_state.get("analysis_date") not in dates:
+                    st.session_state.pop("analysis_date", None)
+                day = st.selectbox(
+                    "날짜", dates, key="analysis_date",
+                    format_func=lambda value: "날짜 미상" if value is None else value.isoformat(),
+                    on_change=lambda: st.session_state.update(selected_day=st.session_state["analysis_date"]),
+                )
+                st.session_state["selected_day"] = day
+        else:
+            day, stop_col = dates[0], st.container()
+        with stop_col:
+            stop_min_minutes = st.slider(
+                "최소 체류 시간 (분)", 1, 10, st.session_state["stop_min_minutes"], 1,
+                help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
+            )
+            st.session_state["stop_min_minutes"] = stop_min_minutes
+
+    return route_days, dates, day, stop_min_minutes
+
+
+def page_home():
+    ensure_data_loaded()
+    st.title("🗺️ Day Replay")
+    st.subheader("위치 기록 탐색기")
+    st.write(
+        "GPX나 Google 타임라인 JSON을 올리면 이동 경로와 머문 곳을 지도에서 확인하고, "
+        "속도 변화를 살펴보거나 이동 기록을 내려받을 수 있습니다."
+    )
+
+    with st.container(border=True):
+        st.markdown("### 분석할 기록 선택")
+        source_labels = {"sample": "샘플 기록 사용 (서울·대전 7일치 · 약 10,000개 기록점)", "upload": "내 위치 기록 올리기"}
+        choice = st.radio(
+            "기록 선택",
+            list(source_labels),
+            index=0 if st.session_state["active_source"] == "sample" else 1,
+            format_func=source_labels.__getitem__,
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+        if choice == "sample":
+            if st.session_state["active_source"] != "sample":
+                segments, errors = load_day(sample_uploads())
+                st.session_state["active_source"] = "sample"
+                st.session_state["active_segments"] = segments
+                st.session_state["active_errors"] = errors
+                st.session_state.pop("selected_day", None)
+                st.session_state.pop("upload_signature", None)
+            st.caption(
+                "서울대 관정관, 성균관 명륜당, 광화문광장, 어린이대공원, IFC몰, 국회의사당, 대전 성심당을 "
+                "7일 동안 도보·자전거·대중교통·KTX로 오간 약 10,000개 기록점의 합성 샘플입니다."
+            )
+        else:
+            st.caption(
+                "업로드한 파일은 현재 세션의 임시 메모리에서 처리하며 디스크에 저장하지 않습니다. "
+                "Google 지도 앱에서 내보낸 iPhone·Android 타임라인 JSON을 지원합니다. 민감한 기록은 앱을 로컬에서 분석하세요."
+            )
+            uploads = st.file_uploader("GPX 또는 Google 타임라인 JSON", type=["gpx", "json"], accept_multiple_files=True)
+            if uploads:
+                files = [upload_bytes(upload) for upload in uploads]
+                signature = tuple((name, hashlib.sha256(data).digest()) for name, data in files)
+                if st.session_state.get("upload_signature") != signature:
+                    segments, errors = load_day(files)
+                    st.session_state["upload_signature"] = signature
+                    st.session_state["active_source"] = "upload"
+                    st.session_state["active_segments"] = segments
+                    st.session_state["active_errors"] = errors
+                    st.session_state.pop("selected_day", None)
+            if st.button("샘플 기록으로 돌아가기"):
+                segments, errors = load_day(sample_uploads())
+                st.session_state["active_source"] = "sample"
+                st.session_state["active_segments"] = segments
+                st.session_state["active_errors"] = errors
+                st.session_state.pop("upload_signature", None)
+                st.session_state.pop("selected_day", None)
+                st.rerun()
+
+        segs = st.session_state["active_segments"]
+        n_days = len(split_route(segs))
+        n_points = sum(len(s) for s in segs)
+        st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록점 {n_points}개")
+
+    st.markdown("### 주요 기능")
+    col1, col2 = st.columns(2)
+    with col1:
+        st.markdown("**🗺️ 지도와 타임라인**")
+        st.write("시간축을 움직여 위치를 보고, 지도에서 영역을 그려 기록을 찾을 수 있습니다.")
+        st.markdown("**📅 날짜별 비교**")
+        st.write("여러 날의 이동 거리, 이동 시간, 정지 시간, 체류 지점 수를 비교합니다.")
+        st.markdown("**🏆 자주 방문한 장소**")
+        st.write("모든 날짜의 체류 지점 장소명을 불러온 뒤 가장 자주 방문한 장소를 집계합니다.")
+    with col2:
+        st.markdown("**📈 속도와 활동**")
+        st.write("시각별 속도 변화와 이동 유형별 시간을 확인합니다.")
+        st.markdown("**📥 이동 기록과 내보내기**")
+        st.write("선택한 날짜의 이동 기록을 Markdown, CSV, GPX로 내려받습니다.")
+
+    st.markdown("### 사용 방법")
+    st.markdown(
+        """
+        1. 위에서 **샘플 기록**을 선택하거나 GPX·Google 타임라인 JSON을 올리세요.
+        2. 왼쪽 메뉴에서 **지도와 타임라인**, **속도와 활동**, **날짜별 비교**, **자주 방문한 장소**, **이동 기록과 내보내기** 중 하나를 선택하세요.
+        3. 화면 상단에서 **날짜**와 **최소 체류 시간**을 조정하고 결과를 살펴보세요.
+        """
+    )
+
+    with st.expander("ℹ️ 분석 기준과 개인정보 처리"):
+        st.markdown(
+            """
+            - **체류 지점**은 Google 타임라인의 방문 기록과 GPX에서 추정한 체류를 포함합니다. GPX는 연속 기록점이 **30 m** 이내에서 설정한 시간 이상 이어지면 체류로 표시합니다.
+            - **이동 유형**은 속도로 추정합니다. 1 km/h 미만은 **정지**, 1 이상 7 미만은 **도보**, 7 이상 20 미만은 **자전거**, 20 이상은 **차량 이동**으로 분류합니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
+            - **개인정보 처리** 시 업로드 파일은 세션의 임시 메모리에서 처리하며, 앱은 파일을 디스크나 로그에 남기지 않습니다.
+            """
+        )
+
+
+_RATE_LOCK = Lock()
+_RATE_STATE = {"last_request": float("-inf")}
+_PUBLIC_CACHE_LOCK = Lock()
+_PUBLIC_CACHE: dict[tuple[tuple[float, float], str], tuple[float, str | None]] = {}
+_PUBLIC_CACHE_TTL_S = 86400.0
+_PUBLIC_CACHE_MAX_ENTRIES = 2048
+
+
+@st.cache_resource
+def place_request_gate():
+    return _RATE_LOCK, _RATE_STATE
+
+
+def coord_key(coordinate):
+    return (round(coordinate[0], 4), round(coordinate[1], 4))
+
+
+def read_place_response(request, *, local=False, private=False):
+    interval = 0.05 if local else 1.1
+    with _RATE_LOCK:
+        wait = _RATE_STATE["last_request"] + interval - monotonic()
+        if wait > 0:
+            sleep(wait)
+        _RATE_STATE["last_request"] = monotonic()
+        if not local and not private:
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        address = urlsplit(request.full_url)
+        if local:
+            if address.scheme != "http" or address.hostname not in {"127.0.0.1", "::1"}:
+                raise ValueError("Nominatim must be running on localhost.")
+            connection = HTTPConnection(address.hostname, address.port, timeout=5)
+        else:
+            hostname = (address.hostname or "").rstrip(".")
+            if (
+                address.scheme != "https" or not hostname or address.username is not None
+                or hostname == "openstreetmap.org" or hostname.endswith(".openstreetmap.org")
+            ):
+                raise ValueError("Use a dedicated Nominatim HTTPS endpoint.")
+            connection = HTTPSConnection(hostname, address.port, timeout=5)
+        try:
+            connection.request("GET", request.selector, headers=dict(request.header_items()))
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise HTTPError(request.full_url, response.status, response.reason, response.headers, None)
+                return json.load(response)
+        finally:
+            connection.close()
+
+
+def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
+    latitude, longitude = coordinate
+    query = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "zoom": 18})
+    headers = {"User-Agent": "DayReplay-GPX-SKKU/1.0", "Accept-Language": "ko,en;q=0.8"}
+    if token:
+        if urlsplit(endpoint).query or urlsplit(endpoint).fragment:
+            raise ValueError("Use a Nominatim reverse URL without a query or fragment.")
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(f"{endpoint}?{query}", headers=headers)
+    try:
+        result = read_place_response(request, local=local, private=bool(token))
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    category = result.get("category")
+    name = (result.get("name") or "").strip()
+    if name and category not in {"boundary", "highway", "place", None}:
+        return name
+    return result.get("display_name") or None
+
+
+@st.cache_data(ttl=86400, max_entries=128, show_spinner=False)
+def lookup_nominatim_public(coordinate, endpoint):
+    return lookup_nominatim(coordinate, endpoint)
+
+
+def lookup_nominatim_worker(coordinate, endpoint, *, local=False, token=""):
+    if not local and not token:
+        cache_key = (coord_key(coordinate), endpoint)
+        now = monotonic()
+        with _PUBLIC_CACHE_LOCK:
+            cached = _PUBLIC_CACHE.get(cache_key)
+            if cached is not None and now - cached[0] < _PUBLIC_CACHE_TTL_S:
+                return cached[1]
+        value = lookup_nominatim(coordinate, endpoint)
+        with _PUBLIC_CACHE_LOCK:
+            if len(_PUBLIC_CACHE) >= _PUBLIC_CACHE_MAX_ENTRIES:
+                _PUBLIC_CACHE.clear()
+            _PUBLIC_CACHE[cache_key] = (monotonic(), value)
+        return value
+    return lookup_nominatim(coordinate, endpoint, local=local, token=token)
+
+
+@dataclass
+class GeocodeJob:
+    job_key: tuple
+    provider: str
+    endpoint: str
+    local: bool
+    token: str
+    total: int
+    queue: list = field(default_factory=list)
+    completed: int = 0
+    results: dict = field(default_factory=dict)
+    error_count: int = 0
+    done: bool = False
+    lock: Lock = field(default_factory=Lock)
+    cancel: Event = field(default_factory=Event)
+
+    def prioritize(self, keys):
+        if not keys:
+            return
+        wanted = set(keys)
+        with self.lock:
+            front = [item for item in self.queue if item[0] in wanted]
+            rest = [item for item in self.queue if item[0] not in wanted]
+            self.queue = front + rest
+
+    def snapshot(self):
+        with self.lock:
+            return self.completed, self.total, dict(self.results), self.error_count, self.done
+
+
+def run_geocode_job(job: GeocodeJob):
+    while not job.cancel.is_set():
+        with job.lock:
+            if not job.queue:
+                job.done = True
+                return
+            key, coordinate = job.queue.pop(0)
+        try:
+            place = lookup_nominatim_worker(coordinate, job.endpoint, local=job.local, token=job.token)
+            failed = False
+        except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
+            place = None
+            failed = True
+        if job.cancel.is_set():
+            return
+        with job.lock:
+            job.results[key] = place
+            job.completed += 1
+            if failed:
+                job.error_count += 1
+            if not job.queue:
+                job.done = True
+                return
+
+
+def local_nominatim_endpoint():
+    endpoint = os.getenv("NOMINATIM_LOCAL_REVERSE_URL")
+    if endpoint is not None:
+        return endpoint.strip()
+    if Path(__file__).with_name(".nominatim").joinpath("pgdata", "PG_VERSION").is_file():
+        return "http://127.0.0.1:8088/reverse"
+    return ""
+
+
+def private_nominatim_config():
+    try:
+        endpoint = st.secrets.get("NOMINATIM_PRIVATE_REVERSE_URL", "").strip()
+        token = st.secrets.get("NOMINATIM_PRIVATE_TOKEN", "").strip()
+    except FileNotFoundError:
+        return "", ""
+    return endpoint, token
+
+
+def grading_gpx_checkbox_key():
+    signature = st.session_state.get("upload_signature")
+    if signature is None:
+        return None
+    digest = hashlib.sha256(repr(signature).encode("utf-8")).hexdigest()
+    return f"grading-gpx-{digest}"
+
+
+def resolve_geocode_provider():
+    source = st.session_state["active_source"]
+    endpoint = local_nominatim_endpoint()
+    sample = source == "sample"
+    private_endpoint, token = ("", "") if sample or endpoint else private_nominatim_config()
+    if sample or not (endpoint or (private_endpoint and token)):
+        endpoint = os.getenv("NOMINATIM_REVERSE_URL", NOMINATIM_REVERSE_URL).strip()
+        if not endpoint:
+            return None, "", False, "", "공개 Nominatim 조회가 꺼져 있습니다."
+        if not sample and not st.session_state.get(grading_gpx_checkbox_key() or "", False):
+            return None, "", False, "", "개인정보가 없는 채점용 기록는 왼쪽 메뉴에서 장소 조회를 켤 수 있습니다."
+        return "공개 Nominatim", endpoint, False, "", None
+    if endpoint:
+        return "로컬 Nominatim", endpoint, True, "", None
+    if not st.session_state.get("private_places_enabled", False):
+        return None, "", False, "", "왼쪽 메뉴에서 Nominatim 자동 조회를 켜면 장소나 주소가 표시됩니다."
+    return "전용 Nominatim", private_endpoint, False, token, None
+
+
+def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None):
+    provider, endpoint, is_local, token, disabled_msg = resolve_geocode_provider()
+    existing = st.session_state.get("geocode_job")
+    if disabled_msg is not None:
+        if existing is not None:
+            existing.cancel.set()
+            st.session_state.pop("geocode_job", None)
+        return None, disabled_msg
+
+    ordered_days = []
+    if priority_day in route_days:
+        ordered_days.append(priority_day)
+    for d in route_days:
+        if d != priority_day:
+            ordered_days.append(d)
+
+    unique_items = []
+    seen_keys = set()
+    priority_keys = []
+    for d in ordered_days:
+        day_segs = route_days.get(d, [])
+        for stop in detect_stops(day_segs, min_duration_s=stop_min_minutes * 60.0):
+            key = coord_key(stop.coordinate)
+            if d == priority_day and key not in priority_keys:
+                priority_keys.append(key)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                unique_items.append((key, stop.coordinate))
+
+    job_key = (
+        st.session_state["active_source"],
+        st.session_state.get("upload_signature"),
+        provider,
+        endpoint,
+        stop_min_minutes,
+        tuple(sorted(seen_keys)),
+    )
+    if existing is not None and existing.job_key == job_key:
+        existing.prioritize(priority_keys)
+        return existing, None
+
+    if existing is not None:
+        existing.cancel.set()
+
+    job = GeocodeJob(
+        job_key=job_key,
+        provider=provider,
+        endpoint=endpoint,
+        local=is_local,
+        token=token,
+        total=len(unique_items),
+        queue=list(unique_items),
+        done=len(unique_items) == 0,
+    )
+    st.session_state["geocode_job"] = job
+    if unique_items:
+        Thread(target=run_geocode_job, args=(job,), daemon=True).start()
+    return job, None
+
+
+def osm_place_url(coordinate):
+    lat, lon = coordinate
+    return f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=18/{lat:.6f}/{lon:.6f}"
+
+
+def aggregate_place_visits(route_days, stop_min_minutes, place_map):
+    grouped: dict[str, dict] = {}
+    unresolved_count = 0
+    reported_visits = set()
+    for d, day_segs in route_days.items():
+        for stop in detect_stops(day_segs, min_duration_s=stop_min_minutes * 60.0):
+            name = (place_map.get(coord_key(stop.coordinate)) or "").strip()
+            already_counted = False
+            if stop.visit_start is not None:
+                visit_identity = (stop.visit_start, stop.coordinate)
+                already_counted = visit_identity in reported_visits
+                reported_visits.add(visit_identity)
+            if not name:
+                unresolved_count += int(not already_counted)
+                continue
+            entry = grouped.setdefault(
+                name,
+                {"장소명": name, "방문 횟수": 0, "총 체류 초": 0.0, "방문 날짜": set(), "좌표 목록": []},
+            )
+            entry["방문 횟수"] += int(not already_counted)
+            entry["총 체류 초"] += stop.duration_seconds
+            entry["좌표 목록"].append(stop.coordinate)
+            if d is not None:
+                entry["방문 날짜"].add(d)
+
+    rows = []
+    for entry in grouped.values():
+        total_min = round(entry["총 체류 초"] / 60.0, 1)
+        visits = entry["방문 횟수"]
+        days_set = entry["방문 날짜"]
+        coords = entry["좌표 목록"]
+        avg_coord = (
+            sum(c[0] for c in coords) / len(coords),
+            sum(c[1] for c in coords) / len(coords),
+        )
+        rows.append(
+            {
+                "장소명": entry["장소명"],
+                "방문 횟수": visits,
+                "총 체류 시간 (분)": total_min,
+                "평균 체류 (분)": round(total_min / visits, 1),
+                "방문 일수": len(days_set),
+                "최근 방문일": max(days_set).isoformat() if days_set else "날짜 미상",
+                "지도 링크": osm_place_url(avg_coord),
+            }
+        )
+    rows.sort(key=lambda row: (-row["방문 횟수"], -row["총 체류 시간 (분)"], row["장소명"]))
+    return rows, unresolved_count
+
+
+def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
+    results = {}
+    completed = total = error_count = 0
+    done = True
+    if disabled_msg:
+        st.caption(disabled_msg)
+    elif job is not None:
+        completed, total, results, error_count, done = job.snapshot()
+        if not done:
+            st.caption(f"장소명을 가져오고 있습니다... ({completed}/{total})")
+        elif job.provider == "공개 Nominatim":
+            st.caption(f"OpenStreetMap Nominatim 조회 완료 · [이용 정책]({NOMINATIM_POLICY_URL})")
+        else:
+            st.caption(f"{job.provider} 조회 완료")
+        if error_count:
+            st.warning(f"{job.provider}에서 일부 장소({error_count}곳)를 불러오지 못했습니다.")
+
+    events = []
+    for index, stop in enumerate(stats.stops):
+        mins = stop.duration_seconds / 60.0
+        label = f"⏸️ {stop.start:%H:%M}–{stop.end:%H:%M} · 체류 지점 {index + 1} ({mins:.0f}분)"
+        place_name = results.get(coord_key(stop.coordinate))
+        if place_name:
+            label = f"{label} · {place_name}"
+        events.append((stop.start, label, "stop", index))
+    for index, segment in enumerate(day_segments):
+        if segment[0].kind == "visit":
+            continue
+        times = [point.timestamp for point in segment if point.timestamp is not None]
+        first = min(times) if times else None
+        duration = f"{first:%H:%M}–{max(times):%H:%M}" if first else "시각 미상"
+        label = "이동 끝점" if segment[0].kind == "activity" else "경로 구간"
+        events.append((first, f"〰️ {duration} · {label} {index + 1}", "track", index))
+    events.sort(key=lambda event: event[0] or datetime.max.replace(tzinfo=SEOUL))
+
+    st.subheader("타임라인")
+    track_count = sum(segment[0].kind != "visit" for segment in day_segments)
+    st.caption(f"체류 지점 {len(stats.stops)}곳 · 이동 구간 {track_count}개 · 한국 시간")
+    key = timeline_selection_key(day)
+    if not events:
+        st.info("이 날짜에 표시할 기록이 없습니다.")
+    else:
+        labels = {f"{kind}:{index}": label for _, label, kind, index in events}
+        value = st.session_state.get(key)
+        if value is not None and value not in labels:
+            st.session_state.pop(key, None)
+        picked = st.radio(
+            "타임라인 항목", list(labels), index=None,
+            format_func=labels.__getitem__, label_visibility="collapsed", key=key,
+        )
+        if picked is None:
+            return done
+        _, _, selected_kind, selected_index = next(
+            event for event in events if f"{event[2]}:{event[3]}" == picked
+        )
+        if selected_kind == "stop":
+            stop = stats.stops[selected_index]
+            lat, lon = stop.coordinate
+            st.info(
+                f"**체류 지점 {selected_index + 1}** · {stop.start:%H:%M}–{stop.end:%H:%M} "
+                f"({stop.duration_seconds / 60:.1f}분, 기록점 {stop.point_count}개) · `{lat:.5f}, {lon:.5f}`"
+            )
+            key = coord_key(stop.coordinate)
+            if key in results:
+                st.text(results[key] or "이 좌표에서 건물명이나 주소를 찾지 못했습니다.")
+            elif job is not None and not done:
+                st.caption("이 지점의 장소명을 불러오는 중입니다...")
+        else:
+            st.caption(f"이 구간의 위치 기록점 {len(day_segments[selected_index])}개")
+
+    if results:
+        st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
+    return done
+
+
+@st.fragment(run_every=1.5)
+def _render_live_timeline(day, day_segments, stats, job, disabled_msg):
+    key = timeline_selection_key(day)
+    previous = st.session_state.get(f"rendered-{key}")
+    done = _render_timeline_body(day, day_segments, stats, job, disabled_msg)
+    selected = st.session_state.get(key)
+    st.session_state[f"rendered-{key}"] = selected
+    if done or selected != previous:
+        st.rerun()
+
+
+def page_map_timeline():
+    st.title("🗺️ 지도와 타임라인")
+    route_days, _, day, params = render_analysis_controls(show_day_picker=True)
+    if route_days is None:
+        return
+    stop_min_minutes = params
+    day_segments = route_days.get(day, [])
+    stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
+
+    render_kpis(stats)
+    job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, priority_day=day)
+
+    if "clear_timeline_selection" in st.session_state:
+        cleared_day = st.session_state.pop("clear_timeline_selection")
+        st.session_state[timeline_selection_key(cleared_day)] = None
+
+    timeline_col, map_col = st.columns([2, 3], gap="large")
+    with timeline_col:
+        if job is not None and not job.done:
+            _render_live_timeline(day, day_segments, stats, job, disabled_msg)
+        else:
+            _render_timeline_body(day, day_segments, stats, job, disabled_msg)
+    with map_col:
+        st.subheader("지도")
+        show_map(route_days, day, stats.stops, st.session_state.get(timeline_selection_key(day)))
+
+
+def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg):
+    if disabled_msg:
+        st.info(disabled_msg)
+        return True
+    if job is None or job.total == 0:
+        st.info("현재 조건에 해당하는 체류 지점이 없습니다.")
+        return True
+
+    completed, total, results, error_count, done = job.snapshot()
+    if not done:
+        st.info(f"장소명을 가져오고 있습니다... ({completed}/{total})")
+        st.caption("모든 체류 지점의 장소명 조회가 끝나면 가장 많이 방문한 장소 통계가 표시됩니다.")
+        return False
+
+    if error_count:
+        st.warning(f"{job.provider}에서 일부 장소({error_count}곳)를 불러오지 못했습니다.")
+
+    rows, unresolved_count = aggregate_place_visits(route_days, stop_min_minutes, results)
+    if not rows:
+        st.info("조회된 장소명이 없습니다.")
+        return True
+
+    top_visited = rows[0]
+    top_stay = max(rows, key=lambda row: (row["총 체류 시간 (분)"], row["방문 횟수"]))
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        with st.container(border=True):
+            st.metric("가장 자주 방문한 장소", top_visited["장소명"], delta=f"{top_visited['방문 횟수']}회", delta_color="off")
+    with c2:
+        with st.container(border=True):
+            st.metric("가장 오래 머문 장소", top_stay["장소명"], delta=f"{top_stay['총 체류 시간 (분)']:.1f}분", delta_color="off")
+    with c3:
+        with st.container(border=True):
+            st.metric("고유 방문 장소 수", f"{len(rows)}곳")
+
+    st.subheader("방문 횟수 상위 장소")
+    st.caption("막대 또는 아래 표의 장소명을 클릭하면 OpenStreetMap 위치로 이동합니다.")
+    top_df = pd.DataFrame(rows[:10])
+    chart = alt.Chart(top_df).mark_bar().encode(
+        x=alt.X("방문 횟수:Q", title="방문 횟수", scale=alt.Scale(domain=[0, max(1, int(top_df["방문 횟수"].max()))])),
+        y=alt.Y("장소명:N", title="장소명", sort="-x"),
+        href=alt.Href("지도 링크:N"),
+        tooltip=[
+            alt.Tooltip("장소명:N", title="장소명"),
+            alt.Tooltip("방문 횟수:Q", title="방문 횟수"),
+            alt.Tooltip("총 체류 시간 (분):Q", title="총 체류 시간 (분)"),
+            alt.Tooltip("방문 일수:Q", title="방문 일수"),
+        ],
+    ).properties(height=max(220, len(top_df) * 34))
+    st.altair_chart(chart, width="stretch")
+
+    table_lines = [
+        "| 순위 | 장소명 | 방문 횟수 | 총 체류 시간 (분) | 평균 체류 (분) | 방문 일수 | 최근 방문일 |",
+        "| ---: | --- | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for rank, row in enumerate(rows, start=1):
+        safe_name = row["장소명"].replace("|", "\\|").replace("[", "\\[").replace("]", "\\]")
+        link = f"[{safe_name}]({row['지도 링크']})"
+        table_lines.append(
+            f"| {rank} | {link} | {row['방문 횟수']} | {row['총 체류 시간 (분)']:.1f} "
+            f"| {row['평균 체류 (분)']:.1f} | {row['방문 일수']} | {row['최근 방문일']} |"
+        )
+    st.markdown("\n".join(table_lines))
+    if unresolved_count:
+        st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건은 순위에서 제외했습니다.")
+    st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
+    return True
+
+
+@st.fragment(run_every=1.5)
+def _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg):
+    done = _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
+    if done:
+        st.rerun()
+
+
+def page_visited_places():
+    st.title("🏆 자주 방문한 장소")
+    route_days, _, _, params = render_analysis_controls(show_day_picker=False)
+    if route_days is None:
+        return
+    stop_min_minutes = params
+    job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes)
+    if job is not None and not job.done:
+        _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg)
+    else:
+        _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
+
+
+def show_bar_chart(data, category, value, height):
+    chart = alt.Chart(data).mark_bar().encode(
+        x=alt.X(category, type="nominal", sort=None),
+        y=alt.Y(value, type="quantitative", scale=alt.Scale(domain=[0, max(1.0, data[value].max())])),
+        tooltip=[alt.Tooltip(category, type="nominal"), alt.Tooltip(value, type="quantitative")],
+    )
+    st.altair_chart(chart.properties(height=height), width="stretch")
+
+
+def page_speed_activity():
+    st.title("📈 속도와 활동")
+    route_days, _, day, params = render_analysis_controls(show_day_picker=True)
+    if route_days is None:
+        return
+    stop_min_minutes = params
+    day_segments = route_days.get(day, [])
+    stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
+
+    render_kpis(stats)
+
+    profile_df = pd.DataFrame(stats.profile)
+
+    st.subheader("속도 변화 (km/h)")
+    if not profile_df.empty:
+        speed_chart = alt.Chart(profile_df).mark_area(clip=True).encode(
+            x=alt.X("time:T", title="시각"),
+            y=alt.Y("speed_kmh:Q", title="속도 (km/h)", scale=alt.Scale(domain=[0, max(1.0, profile_df["speed_kmh"].max())])),
+            tooltip=[
+                alt.Tooltip("time:T", title="시각", format="%H:%M"),
+                alt.Tooltip("speed_kmh:Q", title="속도 (km/h)"),
+            ],
+        ).properties(height=260).interactive(bind_x=True, bind_y=False)
+        st.altair_chart(speed_chart, width="stretch")
+    else:
+        st.info("속도를 계산하려면 시각이 서로 다른 경로 기록점이 두 개 이상 필요합니다.")
+
+    st.divider()
+    st.subheader("이동 유형별 시간 (추정)")
+    total_min = sum(stats.mode_minutes.values())
+    mode_rows = [
+        {
+            "이동 유형": MODE_LABELS[mode],
+            "시간 (분)": stats.mode_minutes[mode],
+            "비율 (%)": round(stats.mode_minutes[mode] / total_min * 100, 1) if total_min > 0 else 0.0,
+        }
+        for mode in MODES
+    ]
+    mode_df = pd.DataFrame(mode_rows)
+    show_bar_chart(mode_df, "이동 유형", "시간 (분)", height=220)
+    st.dataframe(mode_df, hide_index=True, width="stretch")
+
+
+def page_multiday():
+    st.title("📅 날짜별 비교")
+    route_days, dates, _, params = render_analysis_controls(show_day_picker=False)
+    if route_days is None:
+        return
+    stop_min_minutes = params
+
+    summary_rows = []
+    for d in dates:
+        day_segs = route_days.get(d, [])
+        day_stats = analyze_day(day_segs, stop_min_minutes=stop_min_minutes)
+        summary_rows.append(
+            {
+                "날짜": d.isoformat() if d is not None else "날짜 미상",
+                "이동 거리 (km)": round(day_stats.distance_km, 2),
+                "이동 시간 (분)": round(day_stats.moving_seconds / 60.0, 1),
+                "정지 시간 (분)": round(day_stats.stopped_seconds / 60.0, 1),
+                "체류 지점 수": len(day_stats.stops),
+            }
+        )
+    summary_df = pd.DataFrame(summary_rows)
+    if len(summary_df) > 1:
+        show_bar_chart(summary_df, "날짜", "이동 거리 (km)", height=260)
+    st.dataframe(summary_df, hide_index=True, width="stretch")
+
+
+def page_export():
+    st.title("📥 이동 기록과 내보내기")
+    route_days, _, day, params = render_analysis_controls(show_day_picker=True)
+    if route_days is None:
+        return
+    stop_min_minutes = params
+    day_segments = route_days.get(day, [])
+    stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
+
+    day_slug = day.isoformat() if day is not None else "undated"
+    markdown_log = build_markdown_log(day, stats)
+    stops_csv = build_stops_csv(day, stats)
+    day_gpx = export_gpx(day_segments)
+
+    b1, b2, b3 = st.columns(3)
+    with b1:
+        st.download_button(
+            "📝 이동 기록 내려받기 (Markdown)",
+            data=markdown_log,
+            file_name=f"day_replay_{day_slug}.md",
+            mime="text/markdown",
+            width="stretch",
+        )
+    with b2:
+        st.download_button(
+            "📊 체류 지점 내려받기 (CSV)",
+            data=stops_csv,
+            file_name=f"day_replay_stops_{day_slug}.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+    with b3:
+        st.download_button(
+            "🗺️ GPX 내려받기",
+            data=day_gpx,
+            file_name=f"day_replay_{day_slug}.gpx",
+            mime="application/gpx+xml",
+            disabled=not day_segments,
+            width="stretch",
+        )
+
+    with st.container(border=True):
+        st.markdown(markdown_log)
+
+    with st.expander(f"⏸️ 체류 지점 ({len(stats.stops)}곳)"):
+        if stats.stops:
+            stop_rows = [
+                {
+                    "번호": index,
+                    "시작 시각": stop.start.strftime("%H:%M:%S"),
+                    "종료 시각": stop.end.strftime("%H:%M:%S"),
+                    "체류 시간 (분)": round(stop.duration_seconds / 60.0, 1),
+                    "위도": round(stop.coordinate[0], 5),
+                    "경도": round(stop.coordinate[1], 5),
+                }
+                for index, stop in enumerate(stats.stops, start=1)
+            ]
+            st.dataframe(pd.DataFrame(stop_rows), hide_index=True, width="stretch")
+        else:
+            st.info("현재 최소 체류 시간 기준에 해당하는 지점이 없습니다.")
+
+    with st.expander(f"〰️ 경로 구간 요약 ({len(day_segments)}개)"):
+        if day_segments:
+            seg_rows = [
+                {
+                    "구간 번호": index,
+                    "기록점 수": len(segment),
+                    "시작 시각": segment[0].timestamp.strftime("%H:%M:%S") if segment[0].timestamp else "시각 미상",
+                    "종료 시각": segment[-1].timestamp.strftime("%H:%M:%S") if segment[-1].timestamp else "시각 미상",
+                }
+                for index, segment in enumerate(day_segments, start=1)
+            ]
+            st.dataframe(pd.DataFrame(seg_rows), hide_index=True, width="stretch")
+        else:
+            st.info("이 날짜에 경로 기록이 없습니다.")
+
+
+def main():
+    st.set_page_config(page_title="Day Replay — 위치 기록 탐색기", page_icon="🗺️", layout="wide")
+    ensure_data_loaded()
+
+    nav = st.navigation(
+        {
+            "시작": [
+                st.Page(page_home, title="홈", icon="🏠", default=True),
+            ],
+            "분석": [
+                st.Page(page_map_timeline, title="지도와 타임라인", icon="🗺️"),
+                st.Page(page_speed_activity, title="속도와 활동", icon="📈"),
+                st.Page(page_multiday, title="날짜별 비교", icon="📅"),
+                st.Page(page_visited_places, title="자주 방문한 장소", icon="🏆"),
+            ],
+            "도구": [
+                st.Page(page_export, title="이동 기록과 내보내기", icon="📥"),
+            ],
+        }
+    )
+    st.sidebar.caption(f"현재 기록 · {active_dataset_label()}")
+    if st.session_state["active_source"] == "upload" and not local_nominatim_endpoint():
+        if all(private_nominatim_config()):
+            st.sidebar.checkbox(
+                "업로드 기록의 체류 장소 자동 조회",
+                key="private_places_enabled",
+                help="켜면 날짜를 고를 때마다 해당 날짜의 체류 지점 좌표만 전용 Nominatim 서버에 전송합니다.",
+            )
+        elif grading_gpx_checkbox_key() and os.getenv("NOMINATIM_REVERSE_URL", NOMINATIM_REVERSE_URL).strip():
+            st.sidebar.checkbox(
+                "개인정보 없는 채점용 기록",
+                key=grading_gpx_checkbox_key(),
+                help="켜면 날짜를 고를 때마다 체류 지점 좌표만 공개 Nominatim으로 보냅니다.",
+            )
+    nav.run()
+
+
+if __name__ == "__main__":
+    main()

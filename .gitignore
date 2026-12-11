@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.nominatim/
+.streamlit/secrets.toml
+.DS_Store
+.env
+*.gpx
+Timeline.json
+location-history.json
