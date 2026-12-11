@@ -31,6 +31,10 @@
 
 이 Mac의 로컬 Nominatim 런타임과 한국 지도 데이터는 과제 폴더의 숨김 디렉터리 `.nominatim/`에 둔다. 로컬 검증에만 쓰므로 과제 ZIP과 배포 소스에서 제외한다. 재실행이 필요하면 과제 폴더에서 `sh .nominatim/start-day-replay.sh`를 실행하고 [로컬 Day Replay](http://127.0.0.1:8502)를 연다. PostgreSQL은 Unix 소켓, 역지오코딩 API와 이 Streamlit 인스턴스는 각각 루프백 8088과 8502에서 동작한다.
 
+타임라인에서 체류 지점을 선택하면 OpenStreetMap의 공개 Commons 파일·분류 또는 Wikidata ID로 Wikimedia Commons의 사진을 찾는다. 사진 한 장과 저작자·라이선스·원본 링크를 표시한다. 연결 정보나 사용 조건이 확인되지 않으면 사진을 생략한다. `commons_photo.py`와 `requirements.txt`를 앱과 함께 배포한다.
+
+기말과제 폴더 자체가 로컬 Git 저장소다. 사진 구현 전 시작점은 `before-commons-photos` 태그로 표시했다. `git log --oneline`으로 이후 체크포인트를 확인할 수 있다. 로컬 환경, 비밀 설정, 원본 GPX와 기본 타임라인 내보내기 파일은 Git에서 제외한다.
+
 ## 요청 이력
 
 ### REQ-2026-11-27-001 — 기말과제 작업 이력 시작
@@ -425,3 +429,9 @@
 - DuckDuckGo 검색 화면과 별도로 로드되는 이미지 결과의 차이를 확인하고, SearXNG의 HTML·JSON 검색 인터페이스와 출처별 사용 조건을 설명했다.
 - 공개 Commons의 광화문 사진 파일 설명 페이지가 robots 규칙상 허용되는지 확인하고, `computing` 환경의 BeautifulSoup으로 원본 사진 링크와 CC BY-SA 3.0 라이선스 링크를 실제 추출했다.
 - 최근 사진 수집 질문이 각각 REQ-2026-12-12-053부터 이 항목까지 요약 기록되어 있음을 확인했다. 앱 코드는 변경하지 않았다.
+
+### REQ-2026-12-12-058 — Wikimedia Commons 장소 사진 및 Git 초기화
+
+- 사용자가 Commons 사진을 우선 구현하고 Git으로 되돌릴 수 있게 해 달라고 요청했다. 기말과제 폴더에 로컬 Git을 초기화하고 기존 상태를 `60f5087`로 커밋한 뒤 `before-commons-photos` 태그를 붙였다.
+- 선택한 체류 지점의 Nominatim 연결 정보를 사용해 Commons 사진 한 장과 저작자·라이선스·원본을 표시한다. Commons 파일 또는 공개 장소 ID만 조회에 쓰며, 사진이 없으면 안내를 표시한다. Commons API의 HTML 저작자 필드는 BeautifulSoup으로 읽는다. Google 이미지 검색 등 다른 사진 공급원은 추가하지 않았다.
+- 두 Conda 환경에서 단위 테스트 15개를 모두 통과했다. 브라우저에서 합성 기록의 광화문광장 체류 지점 선택 후 실제 Commons 이미지(500px), 저작자 표시 및 원본 링크를 확인했다. 배포나 외부 Git 원격 저장소 연결은 수행하지 않았다.

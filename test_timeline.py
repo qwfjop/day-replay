@@ -16,6 +16,7 @@ from app import (
     haversine_meters,
     load_day,
     lookup_nominatim,
+    ResolvedPlace,
     lookup_nominatim_public,
     read_track,
     run_geocode_job,
@@ -45,6 +46,34 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(tracks, [])
         self.assertEqual(len(errors), 1)
 
+    def test_commons_photo_uses_public_entity_id_and_requires_attribution(self):
+        from commons_photo import find_commons_photo
+        page = {"title": "File:Example.jpg", "imageinfo": [{
+            "mime": "image/jpeg",
+            "thumburl": "https://thumb.wikimedia.org/thumb.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Example.jpg",
+            "extmetadata": {
+                "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                "LicenseUrl": {"value": "//creativecommons.org/licenses/by-sa/4.0/"},
+                "Artist": {"value": "<a href='/wiki/User:Example'>Example &amp; Co.</a>"},
+            },
+        }]}
+        find_commons_photo.clear()
+        with patch("commons_photo.urlopen", return_value=BytesIO(json.dumps({"query": {"pages": [page]}}).encode())) as fetch:
+            photo = find_commons_photo("", "Q42")
+            self.assertEqual(photo.credit, "Example & Co.")
+            self.assertEqual(photo.license_name, "CC BY-SA 4.0")
+            self.assertEqual(photo.license_url, "https://creativecommons.org/licenses/by-sa/4.0/")
+            self.assertEqual(find_commons_photo("", "Q42"), photo)
+            query = parse_qs(urlsplit(fetch.call_args.args[0].full_url).query)
+            self.assertEqual(query["gsrsearch"], ["haswbstatement:P180=Q42"])
+            self.assertNotIn("lat", query)
+            fetch.assert_called_once()
+        find_commons_photo.clear()
+        del page["imageinfo"][0]["extmetadata"]["Artist"]
+        with patch("commons_photo.urlopen", return_value=BytesIO(json.dumps({"query": {"pages": [page]}}).encode())):
+            self.assertIsNone(find_commons_photo("", "Q42"))
+
     def test_private_nominatim_uses_authenticated_https(self):
         endpoint = "https://nominatim.example/reverse"
         coordinate = (37.52, 126.98)
@@ -54,13 +83,13 @@ class TimelineTests(unittest.TestCase):
             response = connection.getresponse.return_value.__enter__.return_value
             response.status = 200
             response.read.return_value = json.dumps(payload).encode()
-            self.assertEqual(lookup_nominatim(coordinate, endpoint, token="test-token"), "샘플 건물")
+            self.assertEqual(lookup_nominatim(coordinate, endpoint, token="test-token").name, "샘플 건물")
             connect.assert_called_once_with("nominatim.example", None, timeout=5)
             method, selector = connection.request.call_args.args
             self.assertEqual(method, "GET")
             self.assertEqual(
                 parse_qs(urlsplit(selector).query),
-                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"]},
+                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"]},
             )
             self.assertEqual(connection.request.call_args.kwargs["headers"]["Authorization"], "Bearer test-token")
             with self.assertRaises(ValueError):
@@ -73,13 +102,13 @@ class TimelineTests(unittest.TestCase):
         lookup_nominatim_public.clear()
         with patch("app.urlopen", return_value=BytesIO(json.dumps(payload).encode())) as open_url:
             for _ in range(2):
-                self.assertEqual(lookup_nominatim_public((37.52, 126.98), endpoint), "샘플 건물")
+                self.assertEqual(lookup_nominatim_public((37.52, 126.98), endpoint).name, "샘플 건물")
             open_url.assert_called_once()
             request = open_url.call_args.args[0]
             self.assertEqual(request.get_header("User-agent"), "DayReplay-GPX-SKKU/1.0")
             self.assertEqual(
                 parse_qs(urlsplit(request.full_url).query),
-                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"]},
+                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"]},
             )
 
     def test_haversine_distance_is_accurate(self):
@@ -143,7 +172,7 @@ class TimelineTests(unittest.TestCase):
         self.assertAlmostEqual(analyze_day(days[first]).stops[0].duration_seconds, 600, places=2)
         self.assertEqual(analyze_day(days[second]).stops[0].duration_seconds, 600)
         self.assertEqual(analyze_day(days[second]).distance_km, 0)
-        places, _ = aggregate_place_visits(days, 2, {coord_key((37.5, 127.0)): "샘플 장소"})
+        places, _ = aggregate_place_visits(days, 2, {coord_key((37.5, 127.0)): ResolvedPlace("샘플 장소")})
         self.assertEqual(places[0]["방문 횟수"], 1)
         self.assertEqual(places[0]["방문 일수"], 2)
 
@@ -184,9 +213,9 @@ class TimelineTests(unittest.TestCase):
         day5_stops = detect_stops(route_days[date(2026, 12, 5)], min_duration_s=120.0)
         day4_stops = detect_stops(route_days[date(2026, 12, 4)], min_duration_s=120.0)
         place_map = {
-            coord_key(day5_stops[0].coordinate): "단골 카페",
+            coord_key(day5_stops[0].coordinate): ResolvedPlace("단골 카페"),
             coord_key(day5_stops[1].coordinate): None,
-            coord_key(day4_stops[0].coordinate): "단골 카페",
+            coord_key(day4_stops[0].coordinate): ResolvedPlace("단골 카페"),
         }
         rows, unresolved = aggregate_place_visits(route_days, 2.0, place_map)
         self.assertGreater(unresolved, 0)

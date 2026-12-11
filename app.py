@@ -27,6 +27,8 @@ from defusedxml.common import DefusedXmlException
 import pandas as pd
 import streamlit as st
 
+from commons_photo import find_commons_photo
+
 
 # ---------------------------------------------------------------------------
 # Data Models, GPX Parsing & Analytics
@@ -59,6 +61,13 @@ class Stop:
     coordinate: tuple[float, float]
     point_count: int
     visit_start: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedPlace:
+    name: str
+    commons_title: str = ""
+    wikidata_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -1048,7 +1057,7 @@ def page_home():
 _RATE_LOCK = Lock()
 _RATE_STATE = {"last_request": float("-inf")}
 _PUBLIC_CACHE_LOCK = Lock()
-_PUBLIC_CACHE: dict[tuple[tuple[float, float], str], tuple[float, str | None]] = {}
+_PUBLIC_CACHE: dict[tuple[tuple[float, float], str], tuple[float, ResolvedPlace | None]] = {}
 _PUBLIC_CACHE_TTL_S = 86400.0
 _PUBLIC_CACHE_MAX_ENTRIES = 2048
 
@@ -1098,7 +1107,7 @@ def read_place_response(request, *, local=False, private=False):
 
 def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
     latitude, longitude = coordinate
-    query = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "zoom": 18})
+    query = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "zoom": 18, "extratags": 1})
     headers = {"User-Agent": "DayReplay-GPX-SKKU/1.0", "Accept-Language": "ko,en;q=0.8"}
     if token:
         if urlsplit(endpoint).query or urlsplit(endpoint).fragment:
@@ -1113,9 +1122,14 @@ def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
         raise
     category = result.get("category")
     name = (result.get("name") or "").strip()
-    if name and category not in {"boundary", "highway", "place", None}:
-        return name
-    return result.get("display_name") or None
+    tags = result.get("extratags") or {}
+    if name:
+        commons_title = tags.get("wikimedia_commons", "").strip()
+        wikidata_id = tags.get("wikidata", "").strip()
+    else:
+        commons_title = wikidata_id = ""
+    label = name if name and category not in {"boundary", "highway", "place", None} else result.get("display_name")
+    return ResolvedPlace(label, commons_title, wikidata_id) if label else None
 
 
 @st.cache_data(ttl=86400, max_entries=128, show_spinner=False)
@@ -1311,7 +1325,8 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
     reported_visits = set()
     for d, day_segs in route_days.items():
         for stop in detect_stops(day_segs, min_duration_s=stop_min_minutes * 60.0):
-            name = (place_map.get(coord_key(stop.coordinate)) or "").strip()
+            place = place_map.get(coord_key(stop.coordinate))
+            name = place.name.strip() if place else ""
             already_counted = False
             if stop.visit_start is not None:
                 visit_identity = (stop.visit_start, stop.coordinate)
@@ -1355,6 +1370,26 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
     return rows, unresolved_count
 
 
+def render_commons_photo(place):
+    if not (place.commons_title or place.wikidata_id):
+        st.caption("이 장소에 연결된 Commons 사진 정보가 없습니다.")
+        return
+    try:
+        with st.spinner("장소 사진을 찾는 중…"):
+            photo = find_commons_photo(place.commons_title, place.wikidata_id)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, HTTPException):
+        st.caption("Commons 사진을 지금 불러올 수 없습니다.")
+        return
+    if photo is None:
+        st.caption("이 장소에서 출처와 사용 조건을 확인할 수 있는 Commons 사진을 찾지 못했습니다.")
+        return
+
+    st.image(photo.image_url, caption=photo.title, width=480)
+    st.text(f"사진 저작자 · {photo.credit}")
+    license_label = f"[{photo.license_name}]({photo.license_url})" if photo.license_url else photo.license_name
+    st.caption(f"[Wikimedia Commons 원본]({photo.source_url}) · {license_label}")
+
+
 def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
     results = {}
     completed = total = error_count = 0
@@ -1376,9 +1411,9 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
     for index, stop in enumerate(stats.stops):
         mins = stop.duration_seconds / 60.0
         label = f"⏸️ {stop.start:%H:%M}–{stop.end:%H:%M} · 체류 지점 {index + 1} ({mins:.0f}분)"
-        place_name = results.get(coord_key(stop.coordinate))
-        if place_name:
-            label = f"{label} · {place_name}"
+        place = results.get(coord_key(stop.coordinate))
+        if place:
+            label = f"{label} · {place.name}"
         events.append((stop.start, label, "stop", index))
     for index, segment in enumerate(day_segments):
         if segment[0].kind == "visit":
@@ -1419,7 +1454,12 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
             )
             key = coord_key(stop.coordinate)
             if key in results:
-                st.text(results[key] or "이 좌표에서 건물명이나 주소를 찾지 못했습니다.")
+                place = results[key]
+                if place:
+                    st.text(place.name)
+                    render_commons_photo(place)
+                else:
+                    st.caption("이 좌표에서 건물명이나 주소를 찾지 못했습니다.")
             elif job is not None and not done:
                 st.caption("이 지점의 장소명을 불러오는 중입니다...")
         else:
