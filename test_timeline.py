@@ -15,6 +15,7 @@ from app import (
     detect_stops,
     haversine_meters,
     load_day,
+    lookup_kakao,
     lookup_nominatim,
     ResolvedPlace,
     lookup_nominatim_public,
@@ -110,6 +111,17 @@ class TimelineTests(unittest.TestCase):
                 parse_qs(urlsplit(request.full_url).query),
                 {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"]},
             )
+
+    def test_kakao_lookup_prefers_building_name_then_address(self):
+        building = {"documents": [{"road_address": {"building_name": "성균관 명륜당", "address_name": "서울 종로구 성균관로 31"}}]}
+        address_only = {"documents": [{"road_address": None, "address": {"address_name": "서울 종로구 명륜3가 53"}}]}
+        with patch("app.urlopen", side_effect=[BytesIO(json.dumps(payload).encode()) for payload in (building, address_only, {"documents": []})]) as open_url:
+            self.assertEqual(lookup_kakao((37.5873, 126.9945), "test-key").name, "성균관 명륜당")
+            self.assertEqual(lookup_kakao((37.5873, 126.9945), "test-key").name, "서울 종로구 명륜3가 53")
+            self.assertIsNone(lookup_kakao((0.0, 0.0), "test-key"))
+            request = open_url.call_args_list[0].args[0]
+            self.assertEqual(request.get_header("Authorization"), "KakaoAK test-key")
+            self.assertEqual(parse_qs(urlsplit(request.full_url).query), {"x": ["126.9945"], "y": ["37.5873"]})
 
     def test_haversine_distance_is_accurate(self):
         dist = haversine_meters((37.5759, 126.9769), (37.5849, 126.9769))

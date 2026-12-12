@@ -43,6 +43,8 @@ MAX_VALID_SPEED_KMH = 150.0
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 NOMINATIM_POLICY_URL = "https://operations.osmfoundation.org/policies/nominatim/"
 PUBLIC_NOMINATIM_STOP_LIMIT = 10
+KAKAO_COORD2ADDRESS_URL = "https://dapi.kakao.com/v2/local/geo/coord2address.json"
+KAKAO_PROVIDER = "카카오맵"
 
 
 GOOGLE_TRANSPORT = {
@@ -1296,6 +1298,39 @@ def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
     return ResolvedPlace(label, commons_title, wikidata_id) if label else None
 
 
+def kakao_api_key():
+    """카카오 REST API 키를 환경 변수 또는 Streamlit Secrets에서 읽는다. 없으면 빈 문자열."""
+    key = os.getenv("KAKAO_REST_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        return str(st.secrets.get("KAKAO_REST_API_KEY", "")).strip()
+    except FileNotFoundError:
+        return ""
+
+
+def lookup_kakao(coordinate, key):
+    """카카오 로컬 API의 좌표→주소 변환으로 건물명 또는 도로명·지번 주소를 찾는다."""
+    latitude, longitude = coordinate
+    query = urlencode({"x": longitude, "y": latitude})
+    request = Request(f"{KAKAO_COORD2ADDRESS_URL}?{query}", headers={"Authorization": f"KakaoAK {key}"})
+    # 카카오는 초당 요청 제한이 넉넉해 0.1초 간격으로 보낸다.
+    with _RATE_LOCK:
+        wait = _RATE_STATE["last_request"] + 0.1 - monotonic()
+        if wait > 0:
+            sleep(wait)
+        _RATE_STATE["last_request"] = monotonic()
+        with urlopen(request, timeout=10) as response:
+            result = json.load(response)
+    documents = result.get("documents") or []
+    if not documents:
+        return None
+    road = documents[0].get("road_address") or {}
+    jibun = documents[0].get("address") or {}
+    name = (road.get("building_name") or road.get("address_name") or jibun.get("address_name") or "").strip()
+    return ResolvedPlace(name) if name else None
+
+
 @st.cache_data(ttl=86400, max_entries=128, show_spinner=False)
 def lookup_nominatim_public(coordinate, endpoint):
     return lookup_nominatim(coordinate, endpoint)
@@ -1359,7 +1394,10 @@ def run_geocode_job(job: GeocodeJob):
         # 공유 서버에서는 요청 제한(429)이나 시간 초과가 잦아 2초, 4초 쉬고 다시 시도한다.
         for attempt in range(3):
             try:
-                place = lookup_nominatim_worker(coordinate, job.endpoint, local=job.local, token=job.token)
+                if job.provider == KAKAO_PROVIDER:
+                    place = lookup_kakao(coordinate, job.token)
+                else:
+                    place = lookup_nominatim_worker(coordinate, job.endpoint, local=job.local, token=job.token)
                 failed = False
                 break
             except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
@@ -1403,6 +1441,12 @@ def resolve_geocode_provider():
     source = st.session_state["active_source"]
     endpoint = local_nominatim_endpoint()
     sample = source == "sample"
+    # 카카오 키가 있으면 샘플은 바로, 업로드 기록은 왼쪽 메뉴에서 켰을 때 카카오맵으로 조회한다.
+    kakao_key = "" if endpoint else kakao_api_key()
+    if kakao_key:
+        if not sample and not st.session_state.get("kakao_places_enabled", False):
+            return None, "", False, "", "왼쪽 메뉴에서 카카오맵 장소 조회를 켜면 장소나 주소가 표시됩니다."
+        return KAKAO_PROVIDER, KAKAO_COORD2ADDRESS_URL, False, kakao_key, None
     private_endpoint, token = ("", "") if sample or endpoint else private_nominatim_config()
     if sample or not (endpoint or (private_endpoint and token)):
         endpoint = os.getenv("NOMINATIM_REVERSE_URL", NOMINATIM_REVERSE_URL).strip()
@@ -1566,6 +1610,8 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
             st.caption(f"장소명을 가져오고 있습니다... ({completed}/{total})")
         elif job.provider == "공개 Nominatim":
             st.caption(f"OpenStreetMap Nominatim 조회 완료 · [이용 정책]({NOMINATIM_POLICY_URL})")
+        elif job.provider == KAKAO_PROVIDER:
+            st.caption("카카오맵 로컬 API 조회 완료 · 장소 정보 출처: 카카오")
         else:
             st.caption(f"{job.provider} 조회 완료")
         if error_count:
@@ -1986,7 +2032,13 @@ def main():
     )
     st.sidebar.caption(f"현재 기록 · {active_dataset_label()}")
     if st.session_state["active_source"] == "upload" and not local_nominatim_endpoint():
-        if all(private_nominatim_config()):
+        if kakao_api_key():
+            st.sidebar.checkbox(
+                "업로드 기록의 체류 장소 자동 조회",
+                key="kakao_places_enabled",
+                help="켜면 체류 지점 좌표만 카카오맵 로컬 API로 보내 건물명이나 주소를 찾습니다.",
+            )
+        elif all(private_nominatim_config()):
             st.sidebar.checkbox(
                 "업로드 기록의 체류 장소 자동 조회",
                 key="private_places_enabled",

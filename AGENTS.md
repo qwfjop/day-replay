@@ -527,3 +527,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - REQ-2026-12-12-071의 후속 질문이다. [카카오 쿼터](https://developers.kakao.com/docs/ko/getting-started/quota)와 [유료 API 안내](https://developers.kakao.com/docs/ko/app-setting/paid-api)를 다시 확인했다.
 - 카카오맵 REST API의 일간 무료 쿼터는 좌표로 주소 변환 100,000건, 카테고리·키워드 장소 검색 각 100,000건이다. 개발자 계정에서 처음 활성화한 앱에만 무료로 준다. 전체 API 월간 쿼터는 3,000,000건이다. 초과 요금은 좌표로 주소 변환 0.5원/건, 장소 검색 2원/건이다.
 - 비즈월렛과 결제 카드를 연결하고 유료 API를 '사용 중'으로 켜야만 요금이 나간다. 켜지 않으면 쿼터를 넘긴 요청만 실패한다. 코드는 바꾸지 않았다.
+
+### REQ-2026-12-12-073 — 카카오 로컬 API 연동 준비
+
+- REQ-2026-12-12-072의 후속으로 사용자가 카카오 API 연동을 미리 해 두라고 요청했다.
+- `app.py`에 `kakao_api_key`(환경 변수 또는 Secrets의 `KAKAO_REST_API_KEY`)와 `lookup_kakao`(좌표→주소 변환, 건물명 → 도로명 → 지번 순)를 추가했다. 키가 있으면 샘플은 바로, 업로드 기록은 왼쪽 메뉴의 체크박스를 켰을 때 카카오맵으로 조회한다. 키가 없으면 기존 Nominatim 동작 그대로다. 로컬은 `.streamlit/secrets.toml`(Git 제외), 배포는 Streamlit Secrets에 같은 키를 넣으면 같게 동작한다.
+- 모의 응답 단위 테스트를 추가해 17개 모두 통과했다. 실제 카카오 호출은 키를 넣은 뒤 확인해야 한다. 카카오 결과에는 Wikidata·Commons 태그가 없어 장소 사진은 나오지 않는다.
