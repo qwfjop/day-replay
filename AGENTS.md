@@ -469,3 +469,10 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - `train_geolife_transport_model_colab.ipynb`를 추가했다. Microsoft 공식 GeoLife 1.3 다운로드, PLT/labels.txt 파싱, 1분 구간 속도·정지·가속도·방향·직진도 특징 생성, 사용자 단위 학습/평가 분리, CUDA XGBoost 학습, 성능 요약과 JSON 가중치/메타데이터 ZIP 다운로드를 구성했다. 이 모델은 현재 Streamlit 앱에 연결하지 않았다.
 - 커밋 `f78edce`에 노트북과 기록을 저장했다. 노트북 JSON과 Python 코드 셀 구문을 검사하고 `git diff --check`를 확인했다. 실제 GeoLife 다운로드, Colab T4 실행, 학습 성능 및 가중치는 이 Mac에서 확인하지 않았다. 다음 단계는 사용자가 Colab에서 실행한 뒤 결과 가중치와 지표를 확인하는 것이다.
 - GeoLife 공식 안내의 비상업 이용 및 파생물 재배포 제한을 노트북에 기록했다. 가중치의 재배포 가능 여부는 확정하지 않았으므로 공개 앱·제출 ZIP에 넣기 전 조건 확인이 필요하다.
+
+### REQ-2026-12-12-064 — 현재 진행 상황 확인
+
+- 사용자가 기말과제에서 지금 무엇을 하고 있는지 확인을 요청했다.
+- 파일과 Git 로그를 읽었다. 주제는 지하철 경로 안내에서 'Day Replay — 위치 기록 탐색기'로 바뀌어 있었다(앱: `app.py`, 지도 `replay_map/`, Commons 사진 `commons_photo.py`). 최신 커밋은 deb9d3b이며 GeoLife 학습 노트북 추가가 마지막 작업이다.
+- 미완료: 보고서(`EC_final_2026_2.ipynb`) 코드셀 0개로 미작성, 웹 배포 미완(배포 서버 연결 안 됨), eTL 제출 ZIP 없음, GeoLife 노트북 실행·모델 학습·앱 통합 미완. 마감은 내일 2026-12-13 23:59.
+- 변경 파일은 이 문서뿐이다.
