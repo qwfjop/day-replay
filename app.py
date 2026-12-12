@@ -1309,6 +1309,23 @@ def kakao_api_key():
         return ""
 
 
+_KAKAO_CACHE: dict[tuple[float, float], ResolvedPlace | None] = {}
+
+
+def lookup_kakao_cached(coordinate, key):
+    """같은 좌표(약 11 m)는 앱이 켜져 있는 동안 카카오에 다시 묻지 않는다."""
+    cache_key = coord_key(coordinate)
+    with _PUBLIC_CACHE_LOCK:
+        if cache_key in _KAKAO_CACHE:
+            return _KAKAO_CACHE[cache_key]
+    place = lookup_kakao(coordinate, key)
+    with _PUBLIC_CACHE_LOCK:
+        if len(_KAKAO_CACHE) >= _PUBLIC_CACHE_MAX_ENTRIES:
+            _KAKAO_CACHE.clear()
+        _KAKAO_CACHE[cache_key] = place
+    return place
+
+
 def lookup_kakao(coordinate, key):
     """카카오 로컬 API의 좌표→주소 변환으로 건물명 또는 도로명·지번 주소를 찾는다."""
     latitude, longitude = coordinate
@@ -1395,7 +1412,7 @@ def run_geocode_job(job: GeocodeJob):
         for attempt in range(3):
             try:
                 if job.provider == KAKAO_PROVIDER:
-                    place = lookup_kakao(coordinate, job.token)
+                    place = lookup_kakao_cached(coordinate, job.token)
                 else:
                     place = lookup_nominatim_worker(coordinate, job.endpoint, local=job.local, token=job.token)
                 failed = False
