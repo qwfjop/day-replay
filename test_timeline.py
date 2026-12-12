@@ -90,7 +90,7 @@ class TimelineTests(unittest.TestCase):
             self.assertEqual(method, "GET")
             self.assertEqual(
                 parse_qs(urlsplit(selector).query),
-                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"]},
+                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"], "addressdetails": ["1"]},
             )
             self.assertEqual(connection.request.call_args.kwargs["headers"]["Authorization"], "Bearer test-token")
             with self.assertRaises(ValueError):
@@ -109,7 +109,7 @@ class TimelineTests(unittest.TestCase):
             self.assertEqual(request.get_header("User-agent"), "DayReplay/1.0 (+https://github.com/qwfjop/day-replay)")
             self.assertEqual(
                 parse_qs(urlsplit(request.full_url).query),
-                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"]},
+                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"], "addressdetails": ["1"]},
             )
 
     def test_kakao_lookup_prefers_building_name_then_address(self):
@@ -131,40 +131,40 @@ class TimelineTests(unittest.TestCase):
         segments, errors = load_day(sample_uploads())
         self.assertEqual(errors, [])
         total_points = sum(len(seg) for seg in segments)
-        self.assertGreaterEqual(total_points, 9500)
-        self.assertLessEqual(total_points, 10500)
+        self.assertGreaterEqual(total_points, 10000)
+        self.assertLessEqual(total_points, 11500)
         route_days = split_route(segments)
         self.assertEqual(
             set(route_days),
-            {date(2026, 12, d) for d in range(1, 8)},
+            {date(2026, 12, d) for d in range(8, 11)},
         )
 
-        day5_stats = analyze_day(route_days[date(2026, 12, 5)], stop_min_minutes=2.0)
+        day5_stats = analyze_day(route_days[date(2026, 12, 9)], stop_min_minutes=2.0)
         self.assertGreater(day5_stats.distance_km, 2.0)
         self.assertGreater(day5_stats.moving_seconds, 0)
         self.assertGreater(day5_stats.stopped_seconds, 0)
-        self.assertGreaterEqual(len(day5_stats.stops), 2)
+        self.assertEqual(len(day5_stats.stops), 10)
         self.assertGreater(day5_stats.mode_minutes["Walking"], 0)
         self.assertGreater(day5_stats.mode_minutes["Stopped"], 0)
 
-        # AI가 예측한 이동 구간은 체류 시간과 겹치지 않고, KTX를 탄 날에는 기차가 나온다.
+        # AI가 예측한 이동 구간은 체류 시간과 겹치지 않고, 2호선을 두 번 탄 날에는 지하철이 나온다.
         from app import flat_legs
         for leg in flat_legs(day5_stats):
             for stop in day5_stats.stops:
                 self.assertFalse(stop.start < leg.start < stop.end and stop.start < leg.end < stop.end)
-        day7_stats = analyze_day(route_days[date(2026, 12, 7)], stop_min_minutes=2.0)
-        self.assertGreater(day7_stats.mode_minutes["Train"], 60)
+        self.assertGreater(day5_stats.mode_minutes["Subway"], 30)
+        self.assertGreater(day5_stats.mode_minutes["Bus"], 5)
 
-        md = build_markdown_log(date(2026, 12, 5), day5_stats)
-        self.assertIn("# Day Replay 이동 기록 — 2026-12-05", md)
+        md = build_markdown_log(date(2026, 12, 9), day5_stats)
+        self.assertIn("# Day Replay 이동 기록 — 2026-12-09", md)
         self.assertNotIn("고도", md)
-        csv_text = build_stops_csv(date(2026, 12, 5), day5_stats)
+        csv_text = build_stops_csv(date(2026, 12, 9), day5_stats)
         self.assertIn("stop_no,day,start,end,duration_min,lat,lon", csv_text)
 
     def test_full_route_export_preserves_endpoints(self):
         segments, errors = load_day(sample_uploads())
         self.assertFalse(errors)
-        day_segments = split_route(segments)[date(2026, 12, 5)]
+        day_segments = split_route(segments)[date(2026, 12, 9)]
         from app import export_gpx
         exported = read_track(export_gpx(day_segments))
         for original, restored in zip(day_segments, exported):
@@ -233,7 +233,7 @@ class TimelineTests(unittest.TestCase):
 
     def test_detect_stops_respects_duration_threshold(self):
         segments, _ = load_day(sample_uploads())
-        day5 = split_route(segments)[date(2026, 12, 5)]
+        day5 = split_route(segments)[date(2026, 12, 9)]
         short_thresh = detect_stops(day5, min_duration_s=120.0)
         long_thresh = detect_stops(day5, min_duration_s=600.0)
         self.assertGreaterEqual(len(short_thresh), len(long_thresh))
@@ -245,20 +245,18 @@ class TimelineTests(unittest.TestCase):
     def test_aggregate_place_visits_ranks_by_visits_then_stay_time(self):
         segments, _ = load_day(sample_uploads())
         route_days = split_route(segments)
-        day5_stops = detect_stops(route_days[date(2026, 12, 5)], min_duration_s=120.0)
-        day4_stops = detect_stops(route_days[date(2026, 12, 4)], min_duration_s=120.0)
-        place_map = {
-            coord_key(day5_stops[0].coordinate): ResolvedPlace("단골 카페"),
-            coord_key(day5_stops[1].coordinate): None,
-            coord_key(day4_stops[0].coordinate): ResolvedPlace("단골 카페"),
-        }
+        # 사흘 동안 집에 머문 좌표 세 곳은 DBSCAN 최소 점 수(3)를 채워 한 장소로 묶인다.
+        stops = {d: detect_stops(route_days[date(2026, 12, d)], min_duration_s=120.0) for d in (8, 9, 10)}
+        homes = [stops[8][1], stops[9][0], stops[10][1]]
+        place_map = {coord_key(stop.coordinate): ResolvedPlace("단골 카페") for stop in homes}
+        place_map[coord_key(stops[9][1].coordinate)] = None
         rows, unresolved = aggregate_place_visits(route_days, 2.0, place_map)
         self.assertGreater(unresolved, 0)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["장소명"], "단골 카페")
         self.assertGreaterEqual(rows[0]["방문 횟수"], 2)
         self.assertGreaterEqual(rows[0]["방문 일수"], 2)
-        self.assertEqual(rows[0]["최근 방문일"], "2026-12-06")
+        self.assertEqual(rows[0]["최근 방문일"], "2026-12-10")
         self.assertTrue(rows[0]["지도 링크"].startswith("https://www.openstreetmap.org/?mlat="))
         self.assertIn("#map=18/", rows[0]["지도 링크"])
 

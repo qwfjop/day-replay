@@ -12,7 +12,6 @@ import json
 import math
 import os
 from pathlib import Path
-import random
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
 from urllib.error import HTTPError
@@ -88,6 +87,7 @@ class ResolvedPlace:
     name: str
     commons_title: str = ""
     wikidata_id: str = ""
+    region: str = ""
 
 
 @dataclass(frozen=True)
@@ -669,191 +669,16 @@ def export_gpx(segments):
 
 
 # ---------------------------------------------------------------------------
-# Built-in Seven-Day Synthetic Sample (~10,000 GPX points)
+# Built-in Sample: three busy days of a Seoul National University student
 # ---------------------------------------------------------------------------
 
-def _build_gpx(points):
-    trkpts = [
-        f'<trkpt lat="{lat:.6f}" lon="{lon:.6f}">'
-        f"<ele>{ele:.1f}</ele>"
-        f"<time>{stamp.strftime('%Y-%m-%dT%H:%M:%S')}+09:00</time></trkpt>"
-        for lat, lon, ele, stamp in points
-    ]
-    return ("<gpx version='1.1'><trk><trkseg>" + "".join(trkpts) + "</trkseg></trk></gpx>").encode("utf-8")
-
-
-def _interpolate_move(points, start_time, start_coord, end_coord, start_ele, end_ele, duration_min, step_s, rng):
-    steps = max(1, int(round(duration_min * 60 / step_s)))
-    if not points:
-        points.append((start_coord[0], start_coord[1], start_ele, start_time))
-    for i in range(1, steps + 1):
-        frac = i / steps
-        jitter = 0.0 if i == steps else rng.uniform(-0.000012, 0.000012)
-        lat = start_coord[0] + (end_coord[0] - start_coord[0]) * frac + jitter
-        lon = start_coord[1] + (end_coord[1] - start_coord[1]) * frac + jitter
-        ele = start_ele + (end_ele - start_ele) * frac
-        points.append((lat, lon, ele, start_time + timedelta(seconds=i * step_s)))
-    return start_time + timedelta(seconds=steps * step_s)
-
-
-def _interpolate_stay(points, start_time, center_coord, ele, duration_min, step_s, rng):
-    steps = max(1, int(round(duration_min * 60 / step_s)))
-    for i in range(1, steps + 1):
-        lat = center_coord[0] + rng.uniform(-0.000035, 0.000035)
-        lon = center_coord[1] + rng.uniform(-0.000035, 0.000035)
-        points.append((lat, lon, ele, start_time + timedelta(seconds=i * step_s)))
-    return start_time + timedelta(seconds=steps * step_s)
+SAMPLE_DIR = Path(__file__).with_name("sample_data")
 
 
 def sample_uploads():
-    rng = random.Random(42)
-    step_s = 10
+    """OpenStreetMap의 인도·차도·지하철 선로를 따라 만든 사흘치 샘플 GPX를 읽는다."""
+    return [(path.name, path.read_bytes()) for path in sorted(SAMPLE_DIR.glob("*.gpx"))]
 
-    # 7 verified landmarks (on land) + realistic transit waypoints
-    snu_kwanjeong = (37.4608, 126.9525)     # 서울대 관정관 (5 visits)
-    skku_myeongnyun = (37.5876, 126.9951)   # 성균관 명륜당 (4 visits)
-    gwanghwamun = (37.5730, 126.9769)       # 광화문광장 (3 visits)
-    ifc_mall = (37.5248, 126.9255)          # IFC몰 (2 visits)
-    assembly = (37.5324, 126.9142)          # 국회의사당 (2 visits)
-    children_park = (37.5485, 127.0802)     # 어린이대공원 (1 visit)
-    sungsimdang = (36.3277, 127.4273)       # 대전 성심당 (1 visit)
-
-    # Transit / bridge waypoints (no stops)
-    snu_stn = (37.4812, 126.9527)
-    hangang_br = (37.5175, 126.9590)
-    seoul_stn = (37.5547, 126.9707)
-    hyehwa_stn = (37.5821, 127.0019)
-    yeouido_stn = (37.5216, 126.9242)
-    wangsimni = (37.5615, 127.0377)
-    cheonan_asan = (36.7945, 127.1045)
-    daejeon_stn = (36.3325, 127.4342)
-
-    def build_day(start_dt, legs):
-        pts = []
-        t = start_dt
-        for kind, *args in legs:
-            if kind == "move":
-                c1, c2, e1, e2, mins = args
-                t = _interpolate_move(pts, t, c1, c2, e1, e2, mins, step_s, rng)
-            else:
-                c, e, mins = args
-                t = _interpolate_stay(pts, t, c, e, mins, step_s, rng)
-        return _build_gpx(pts)
-
-    # Day 1 (2026-12-01): 서울대 관정관 -> 광화문광장 -> 성균관 명륜당 (~1,429 pts)
-    d1 = build_day(
-        datetime(2026, 12, 1, 9, 0, 0),
-        [
-            ("move", snu_stn, snu_kwanjeong, 45.0, 120.0, 14),
-            ("stay", snu_kwanjeong, 120.0, 72),
-            ("move", snu_kwanjeong, hangang_br, 120.0, 22.0, 16),
-            ("move", hangang_br, gwanghwamun, 22.0, 34.0, 16),
-            ("stay", gwanghwamun, 34.0, 38),
-            ("move", gwanghwamun, hyehwa_stn, 34.0, 42.0, 10),
-            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
-            ("stay", skku_myeongnyun, 58.0, 60),
-        ],
-    )
-
-    # Day 2 (2026-12-02): 서울대 관정관 -> IFC몰 -> (자전거) 국회의사당 (~1,429 pts)
-    d2 = build_day(
-        datetime(2026, 12, 2, 10, 0, 0),
-        [
-            ("move", snu_stn, snu_kwanjeong, 45.0, 120.0, 14),
-            ("stay", snu_kwanjeong, 120.0, 76),
-            ("move", snu_kwanjeong, yeouido_stn, 120.0, 18.0, 20),
-            ("move", yeouido_stn, ifc_mall, 18.0, 18.0, 6),
-            ("stay", ifc_mall, 18.0, 56),
-            ("move", ifc_mall, assembly, 18.0, 20.0, 6),       # ~13 km/h cycling
-            ("stay", assembly, 20.0, 48),
-            ("move", assembly, yeouido_stn, 20.0, 18.0, 12),   # walking back
-        ],
-    )
-
-    # Day 3 (2026-12-03): 성균관 명륜당 -> 광화문광장 -> 서울대 관정관 (~1,429 pts)
-    d3 = build_day(
-        datetime(2026, 12, 3, 9, 30, 0),
-        [
-            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
-            ("stay", skku_myeongnyun, 58.0, 66),
-            ("move", skku_myeongnyun, gwanghwamun, 58.0, 34.0, 14),
-            ("stay", gwanghwamun, 34.0, 40),
-            ("move", gwanghwamun, hangang_br, 34.0, 22.0, 16),
-            ("move", hangang_br, snu_kwanjeong, 22.0, 120.0, 18),
-            ("stay", snu_kwanjeong, 120.0, 72),
-        ],
-    )
-
-    # Day 4 (2026-12-04): 서울대 관정관 -> IFC몰 -> (자전거) 국회의사당 (~1,429 pts)
-    d4 = build_day(
-        datetime(2026, 12, 4, 10, 30, 0),
-        [
-            ("move", snu_stn, snu_kwanjeong, 45.0, 120.0, 14),
-            ("stay", snu_kwanjeong, 120.0, 74),
-            ("move", snu_kwanjeong, yeouido_stn, 120.0, 18.0, 20),
-            ("move", yeouido_stn, ifc_mall, 18.0, 18.0, 6),
-            ("stay", ifc_mall, 18.0, 54),
-            ("move", ifc_mall, assembly, 18.0, 20.0, 6),       # ~13 km/h cycling
-            ("stay", assembly, 20.0, 52),
-            ("move", assembly, yeouido_stn, 20.0, 18.0, 12),
-        ],
-    )
-
-    # Day 5 (2026-12-05): 성균관 명륜당 -> 광화문광장 -> 서울대 관정관 (~1,429 pts)
-    d5 = build_day(
-        datetime(2026, 12, 5, 9, 0, 0),
-        [
-            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
-            ("stay", skku_myeongnyun, 58.0, 68),
-            ("move", skku_myeongnyun, gwanghwamun, 58.0, 34.0, 14),
-            ("stay", gwanghwamun, 34.0, 42),
-            ("move", gwanghwamun, hangang_br, 34.0, 22.0, 16),
-            ("move", hangang_br, snu_kwanjeong, 22.0, 120.0, 18),
-            ("stay", snu_kwanjeong, 120.0, 68),
-        ],
-    )
-
-    # Day 6 (2026-12-06): 성균관 명륜당 -> 어린이대공원 주말 나들이 (~1,429 pts)
-    d6 = build_day(
-        datetime(2026, 12, 6, 11, 0, 0),
-        [
-            ("move", hyehwa_stn, skku_myeongnyun, 42.0, 58.0, 12),
-            ("stay", skku_myeongnyun, 58.0, 64),
-            ("move", skku_myeongnyun, wangsimni, 58.0, 28.0, 14),
-            ("move", wangsimni, children_park, 28.0, 35.0, 14),
-            ("stay", children_park, 35.0, 110),
-            ("move", children_park, wangsimni, 35.0, 28.0, 24),
-        ],
-    )
-
-    # Day 7 (2026-12-07): 서울역 -> KTX -> 대전 성심당 당일치기 (~1,429 pts)
-    d7 = build_day(
-        datetime(2026, 12, 7, 9, 0, 0),
-        [
-            ("move", seoul_stn, cheonan_asan, 32.0, 48.0, 42),      # ~122 km/h KTX
-            ("move", cheonan_asan, daejeon_stn, 48.0, 52.0, 30),    # ~118 km/h KTX
-            ("move", daejeon_stn, sungsimdang, 52.0, 55.0, 12),     # walking
-            ("stay", sungsimdang, 55.0, 72),
-            ("move", sungsimdang, daejeon_stn, 55.0, 52.0, 10),
-            ("move", daejeon_stn, cheonan_asan, 52.0, 48.0, 30),
-            ("move", cheonan_asan, seoul_stn, 48.0, 32.0, 42),
-        ],
-    )
-
-    return [
-        ("Day1_SNU_SKKU.gpx", d1),
-        ("Day2_SNU_Yeouido.gpx", d2),
-        ("Day3_SKKU_SNU.gpx", d3),
-        ("Day4_SNU_Yeouido.gpx", d4),
-        ("Day5_SKKU_SNU.gpx", d5),
-        ("Day6_SKKU_ChildrenPark.gpx", d6),
-        ("Day7_Daejeon_Sungsimdang.gpx", d7),
-    ]
-
-
-# ---------------------------------------------------------------------------
-# Streamlit UI (Home + Grouped Sidebar Navigation)
-# ---------------------------------------------------------------------------
 
 def upload_bytes(upload):
     return upload.name, upload.getvalue()
@@ -874,7 +699,7 @@ def ensure_data_loaded():
 
 def active_dataset_label():
     if st.session_state["active_source"] == "sample":
-        return "샘플 기록 (서울·대전 7일치)"
+        return "샘플 기록 (서울 3일치)"
     return f"업로드한 파일 {len(st.session_state['upload_signature'])}개"
 
 
@@ -1169,7 +994,7 @@ def page_home():
 
     with st.container(border=True):
         st.markdown("### 분석할 기록 선택")
-        source_labels = {"sample": "샘플 기록 사용 (서울·대전 7일치 · 약 10,000개 기록점)", "upload": "내 위치 기록 올리기"}
+        source_labels = {"sample": "샘플 기록 사용 (서울대생의 바쁜 사흘 · 약 10,900개 기록점)", "upload": "내 위치 기록 올리기"}
         choice = st.radio(
             "기록 선택",
             list(source_labels),
@@ -1187,8 +1012,8 @@ def page_home():
                 clear_date_selection()
                 st.session_state.pop("upload_signature", None)
             st.caption(
-                "서울대 관정관, 성균관 명륜당, 광화문광장, 어린이대공원, IFC몰, 국회의사당, 대전 성심당을 "
-                "7일 동안 도보·자전거·대중교통·KTX로 오간 약 10,000개 기록점의 합성 샘플입니다."
+                "서울대생이 사흘 동안 공학관·자연과학대학·중앙도서관을 오가고 강남·홍대·잠실까지 다닌 합성 기록입니다. "
+                "걷기·달리기·자전거·버스는 실제 인도와 도로를, 지하철은 2호선 선로를 따라 움직입니다."
             )
         else:
             st.caption(
@@ -1305,7 +1130,7 @@ def read_place_response(request, *, local=False, private=False):
 
 def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
     latitude, longitude = coordinate
-    query = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "zoom": 18, "extratags": 1})
+    query = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "zoom": 18, "extratags": 1, "addressdetails": 1})
     # Nominatim 이용 정책에 따라 앱을 알아볼 수 있는 이름과 연락처를 보낸다.
     headers = {
         "User-Agent": "DayReplay/1.0 (+https://github.com/qwfjop/day-replay)",
@@ -1332,7 +1157,12 @@ def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
     else:
         commons_title = wikidata_id = ""
     label = name if name and category not in {"boundary", "highway", "place", None} else result.get("display_name")
-    return ResolvedPlace(label, commons_title, wikidata_id) if label else None
+    address = result.get("address") or {}
+    region = " ".join(dict.fromkeys(filter(None, (
+        address.get("city") or address.get("province") or address.get("state"),
+        address.get("borough") or address.get("city_district") or address.get("county"),
+    ))))
+    return ResolvedPlace(label, commons_title, wikidata_id, region) if label else None
 
 
 def kakao_api_key():
@@ -1382,7 +1212,9 @@ def lookup_kakao(coordinate, key):
     road = documents[0].get("road_address") or {}
     jibun = documents[0].get("address") or {}
     name = (road.get("building_name") or road.get("address_name") or jibun.get("address_name") or "").strip()
-    return ResolvedPlace(name) if name else None
+    address = {**road, **jibun}
+    region = " ".join(filter(None, (address.get("region_1depth_name"), address.get("region_2depth_name"))))
+    return ResolvedPlace(name, region=region) if name else None
 
 
 @st.cache_data(ttl=86400, max_entries=128, show_spinner=False)
@@ -1586,9 +1418,10 @@ def osm_place_url(coordinate):
 
 
 PLACE_CLUSTER_RADIUS_M = 100
+PLACE_CLUSTER_MIN_POINTS = 3
 
 
-def aggregate_place_visits(route_days, stop_min_minutes, place_map):
+def aggregate_place_visits(route_days, stop_min_minutes, place_map, *, cluster_points=None):
     visits_to_group = []
     unresolved_count = 0
     reported_visits = set()
@@ -1611,12 +1444,22 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
 
     coordinates = sorted({coord_key(stop.coordinate) for _, stop, _, _ in visits_to_group})
     radians = [(math.radians(lat), math.radians(lon)) for lat, lon in coordinates]
-    labels = DBSCAN(
+    clustering = DBSCAN(
         eps=PLACE_CLUSTER_RADIUS_M / EARTH_RADIUS_M,
-        min_samples=2,
+        min_samples=PLACE_CLUSTER_MIN_POINTS,
         metric="haversine",
         algorithm="ball_tree",
-    ).fit_predict(radians)
+    ).fit(radians)
+    labels = clustering.labels_
+    if cluster_points is not None:
+        core_indices = set(clustering.core_sample_indices_)
+        for index, ((lat, lon), label) in enumerate(zip(coordinates, labels)):
+            color = "#64748b"
+            if index in core_indices:
+                color = "#2563eb"
+            elif label >= 0:
+                color = "#ea580c"
+            cluster_points.append({"lat": lat, "lon": lon, "color": color})
     cluster_keys = {
         coordinate: (int(label) if label >= 0 else coordinate)
         for coordinate, label in zip(coordinates, labels)
@@ -1625,8 +1468,12 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
     for d, stop, name, already_counted in visits_to_group:
         entry = grouped.setdefault(
             cluster_keys[coord_key(stop.coordinate)],
-            {"이름별 방문": {}, "방문 횟수": 0, "총 체류 초": 0.0, "방문 날짜": set(), "좌표 목록": []},
+            {"이름별 방문": {}, "지역별 횟수": {}, "방문 횟수": 0, "총 체류 초": 0.0, "방문 날짜": set(), "좌표 목록": []},
         )
+        region = place_map[coord_key(stop.coordinate)].region
+        if region:
+            region_counts = entry["지역별 횟수"]
+            region_counts[region] = region_counts.get(region, 0) + int(not already_counted)
         name_counts = entry["이름별 방문"]
         name_counts[name] = name_counts.get(name, 0) + int(not already_counted)
         entry["방문 횟수"] += int(not already_counted)
@@ -1639,6 +1486,8 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
     for entry in grouped.values():
         name_counts = entry["이름별 방문"]
         representative_name = min(name_counts, key=lambda name: (-name_counts[name], name))
+        region_counts = entry["지역별 횟수"]
+        region = min(region_counts, key=lambda name: (-region_counts[name], name), default="")
         total_min = round(entry["총 체류 초"] / 60.0, 1)
         visits = entry["방문 횟수"]
         days_set = entry["방문 날짜"]
@@ -1650,6 +1499,7 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
         rows.append(
             {
                 "장소명": representative_name,
+                "지역": region,
                 "방문 횟수": visits,
                 "체류 좌표 수": len({coord_key(coord) for coord in coords}),
                 "총 체류 시간 (분)": total_min,
@@ -1671,6 +1521,37 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
             name_order[name] = name_order.get(name, 0) + 1
             row["장소명"] = f"{name} ({name_order[name]})"
     return rows, unresolved_count
+
+
+def prediction_gaps(segments, stops):
+    """체류와 예측 창을 제외한 시간 범위와 미분류 사유를 반환한다."""
+    stays = [(stop.start.timestamp(), stop.end.timestamp()) for stop in stops]
+    gaps = []
+    for index, segment in enumerate(segments, 1):
+        if segment[0].kind == "visit":
+            continue
+        points = tuple((p.timestamp.timestamp(), *p.coordinate) for p in segment if p.timestamp)
+        if len({point[0] for point in points}) < 2 or segment[0].kind == "activity":
+            gaps.append({"경로": index, "시간": "—", "이유": "시간이 찍힌 GPS 점이 너무 적어요."})
+            continue
+        windows = predict_windows(points)
+        reason = ("이동수단 모델을 불러오지 못했어요." if windows is None else
+                  "1분 안에 쓸 수 있는 GPS 기록이 부족하거나 움직인 거리가 없어요.")
+        start, end = min(p[0] for p in points), max(p[0] for p in points)
+        covered = list(stays)
+        for t, *_ in windows or ():
+            if not any(lo < t + 60 and t < hi for lo, hi in stays):
+                covered.append((t, t + 60))
+        cursor = start
+        for lo, hi in merge_intervals(covered + [(end, end)]):
+            if lo > end:
+                break
+            if cursor < lo:
+                first = datetime.fromtimestamp(cursor, SEOUL)
+                last = datetime.fromtimestamp(lo, SEOUL)
+                gaps.append({"경로": index, "시간": f"{first:%H:%M:%S}–{last:%H:%M:%S}", "이유": reason})
+            cursor = max(cursor, hi)
+    return gaps
 
 
 def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
@@ -1716,6 +1597,11 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
     events.sort(key=lambda event: event[0] or datetime.max.replace(tzinfo=SEOUL))
 
     st.subheader("타임라인")
+    gaps = prediction_gaps(day_segments, stats.stops)
+    if gaps:
+        with st.expander(f"이동수단을 알 수 없는 구간 {len(gaps)}개"):
+            st.dataframe(gaps, hide_index=True, width="stretch")
+
     track_count = sum(kind in ("leg", "track") for _, _, kind, _ in events)
     st.caption(f"체류 지점 {len(stats.stops)}곳 · 이동 구간 {track_count}개 · 한국 시간")
     key = timeline_selection_key(day)
@@ -1846,16 +1732,16 @@ def render_motion(stats):
     metrics = load_metrics()
     if metrics:
         st.caption(
-            "경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화 등 12가지 특징으로 이동수단을 예측합니다. "
-            f"학습에 쓰지 않은 사람 {metrics['held_out_user_count']}명의 기록으로 시험한 정확도는 "
-            f"{metrics['accuracy'] * 100:.1f}%입니다. 버스와 자동차, 지하철과 도보는 헷갈릴 수 있습니다."
+            "GPS 기록을 1분씩 나눠서 얼마나 빠르게 움직였는지, 얼마나 자주 멈췄는지 등을 보고 이동수단을 추정해요. "
+            f"학습에 쓰지 않은 {metrics['held_out_user_count']}명의 기록에서 정확도는 "
+            f"{metrics['accuracy'] * 100:.1f}%였어요. 버스와 자동차, 지하철과 도보는 서로 헷갈릴 수 있어요."
         )
 
 
 def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg):
     st.caption(
-        f"DBSCAN으로 {PLACE_CLUSTER_RADIUS_M}m 이내로 연결된 체류 좌표를 한 장소로 집계합니다. "
-        "주변에 다른 체류 좌표가 없는 곳은 개별로 표시합니다."
+        f"DBSCAN으로 서로 {PLACE_CLUSTER_RADIUS_M}m 안에서 이어지는 점들을 한 장소로 묶어요. "
+        f"자기 자신까지 세어 주변에 점이 {PLACE_CLUSTER_MIN_POINTS}개 이상이면 핵심점이에요."
     )
     if disabled_msg:
         st.info(disabled_msg)
@@ -1873,13 +1759,33 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
     if error_count:
         st.warning(f"{job.provider}에서 일부 장소({error_count}곳)를 불러오지 못했습니다.")
 
-    rows, unresolved_count = aggregate_place_visits(route_days, stop_min_minutes, results)
+    cluster_points = []
+    rows, unresolved_count = aggregate_place_visits(
+        route_days, stop_min_minutes, results, cluster_points=cluster_points
+    )
     if not rows:
         st.info("조회된 장소명이 없습니다.")
         return True
 
     merged_count = sum(row["체류 좌표 수"] > 1 for row in rows)
     st.caption(f"여러 좌표를 묶은 장소 {merged_count}곳 · 전체 {len(rows)}곳")
+
+    st.subheader("체류 지점 지도 (DBSCAN)")
+    st.markdown("🔵 핵심점 (Core) · 🟠 경계점 (Border) · ⚪ 노이즈 (Noise)")
+    st.map(pd.DataFrame(cluster_points), color="color", size=16, height=360)
+    st.subheader("묶인 장소별 방문 기록")
+    clusters = [row for row in rows if row["체류 좌표 수"] > 1]
+    if not clusters:
+        st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
+    for row in clusters:
+        with st.container(border=True):
+            st.text(row["장소명"])
+            if row["지역"]:
+                st.caption(row["지역"])
+            st.write(
+                f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
+                f"체류 좌표 {row['체류 좌표 수']}개"
+            )
 
     top_visited = rows[0]
     top_stay = max(rows, key=lambda row: (row["총 체류 시간 (분)"], row["방문 횟수"]))
