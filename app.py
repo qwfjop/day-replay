@@ -1,6 +1,7 @@
 """Day Replay — Location History Explorer."""
 
 from bisect import bisect_left
+from calendar import Calendar
 import csv
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -783,8 +784,8 @@ def route_map_component():
     return st.components.v2.component(
         "day_replay_map",
         html=(assets / "index.html").read_text(encoding="utf-8"),
-        css=(assets / "leaflet.css").read_text(encoding="utf-8") + (assets / "style.css").read_text(encoding="utf-8"),
-        js=(assets / "leaflet.js").read_text(encoding="utf-8") + "\n" + (assets / "app.js").read_text(encoding="utf-8"),
+        css=(assets / "ol.css").read_text(encoding="utf-8") + (assets / "style.css").read_text(encoding="utf-8"),
+        js=(assets / "ol.js").read_text(encoding="utf-8") + "\n" + (assets / "app.js").read_text(encoding="utf-8"),
     )
 
 
@@ -802,7 +803,7 @@ def show_map(route_days, day, stops, selection):
         for key in ("area_rows", "area_vertices", "area_focus", "area_error"):
             st.session_state.pop(key, None)
 
-    segments = route_days[day]
+    segments = route_days.get(day, [])
     routes = [
         {"coords": [point.coordinate for point in segment] if segment[0].kind != "visit" else [],
          "endpoints": segment[0].kind == "activity"}
@@ -919,6 +920,80 @@ def render_kpis(stats, *, compact=False):
             )
 
 
+def render_record_calendar(dates):
+    available = {day for day in dates if day is not None}
+    requested = st.session_state.pop("area_requested_day", None)
+    if not available:
+        st.caption("날짜 미상 · 시각 정보가 있는 기록이 없습니다.")
+        return None
+
+    day = st.session_state.get("calendar_day")
+    if requested in available:
+        day = requested
+        st.session_state["calendar_month"] = day.replace(day=1)
+        st.session_state["show_undated"] = False
+    elif day not in available:
+        day = max(available)
+    st.session_state["calendar_day"] = day
+
+    months = sorted({item.replace(day=1) for item in available})
+    month = st.session_state.get("calendar_month")
+    if month not in months:
+        month = day.replace(day=1)
+    month_index = months.index(month)
+
+    def choose_day(value):
+        st.session_state["calendar_day"] = value
+        st.session_state["show_undated"] = False
+
+    with st.popover(f"📅 날짜 선택 · {day:%Y-%m-%d}", key="record_calendar", width="stretch"):
+        st.html("""
+            <style>
+            .st-key-record_calendar_grid [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
+            .st-key-record_calendar_grid [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+                min-width: 0 !important;
+                width: auto !important;
+                flex-basis: 0 !important;
+            }
+            .st-key-record_calendar_grid [data-testid="stButton"] button { padding-inline: 0.2rem; }
+            </style>
+        """)
+        with st.container(key="record_calendar_grid"):
+            render_calendar_grid(month, months, month_index, available, day, choose_day)
+
+    if None in dates and st.checkbox("날짜 미상 기록 보기", key="show_undated"):
+        return None
+    return day
+
+
+def render_calendar_grid(month, months, month_index, available, selected_day, choose_day):
+    prev_col, month_col, next_col = st.columns([1, 3, 1], gap=None)
+    prev_col.button(
+        "‹", key="calendar_previous", help="기록이 있는 이전 달",
+        disabled=month_index == 0, on_click=st.session_state.update,
+        kwargs={"calendar_month": months[max(0, month_index - 1)]},
+    )
+    month_col.markdown(f"**{month.year}년 {month.month}월**", text_alignment="center")
+    next_col.button(
+        "›", key="calendar_next", help="기록이 있는 다음 달",
+        disabled=month_index == len(months) - 1, on_click=st.session_state.update,
+        kwargs={"calendar_month": months[min(len(months) - 1, month_index + 1)]},
+    )
+
+    for column, name in zip(st.columns(7, gap=None), "일월화수목금토"):
+        column.caption(name, text_alignment="center")
+    for week in Calendar(firstweekday=6).monthdatescalendar(month.year, month.month):
+        for column, value in zip(st.columns(7, gap=None), week):
+            if value.month != month.month:
+                continue
+            column.button(
+                str(value.day), key=f"calendar-{value.isoformat()}", width="stretch",
+                type="primary" if value == selected_day else "secondary",
+                disabled=value not in available, on_click=choose_day, args=(value,),
+            )
+
+
+
 def render_analysis_controls(show_day_picker=True, *, stacked=False):
     ensure_data_loaded()
     segments = st.session_state["active_segments"]
@@ -942,17 +1017,7 @@ def render_analysis_controls(show_day_picker=True, *, stacked=False):
             else:
                 date_col, stop_col = st.columns(2)
             with date_col:
-                requested_day = st.session_state.pop("area_requested_day", st.session_state.get("selected_day"))
-                if requested_day in dates:
-                    st.session_state["analysis_date"] = requested_day
-                elif st.session_state.get("analysis_date") not in dates:
-                    st.session_state.pop("analysis_date", None)
-                day = st.selectbox(
-                    "날짜", dates, key="analysis_date",
-                    format_func=lambda value: "날짜 미상" if value is None else value.isoformat(),
-                    on_change=lambda: st.session_state.update(selected_day=st.session_state["analysis_date"]),
-                )
-                st.session_state["selected_day"] = day
+                day = render_record_calendar(dates)
         else:
             day, stop_col = dates[0], st.container()
         with stop_col:
@@ -991,7 +1056,8 @@ def page_home():
                 st.session_state["active_source"] = "sample"
                 st.session_state["active_segments"] = segments
                 st.session_state["active_errors"] = errors
-                st.session_state.pop("selected_day", None)
+                st.session_state.pop("calendar_month", None)
+                st.session_state.pop("calendar_day", None)
                 st.session_state.pop("upload_signature", None)
             st.caption(
                 "서울대 관정관, 성균관 명륜당, 광화문광장, 어린이대공원, IFC몰, 국회의사당, 대전 성심당을 "
@@ -1012,14 +1078,16 @@ def page_home():
                     st.session_state["active_source"] = "upload"
                     st.session_state["active_segments"] = segments
                     st.session_state["active_errors"] = errors
-                    st.session_state.pop("selected_day", None)
+                    st.session_state.pop("calendar_month", None)
+                    st.session_state.pop("calendar_day", None)
             if st.button("샘플 기록으로 돌아가기"):
                 segments, errors = load_day(sample_uploads())
                 st.session_state["active_source"] = "sample"
                 st.session_state["active_segments"] = segments
                 st.session_state["active_errors"] = errors
                 st.session_state.pop("upload_signature", None)
-                st.session_state.pop("selected_day", None)
+                st.session_state.pop("calendar_month", None)
+                st.session_state.pop("calendar_day", None)
                 st.rerun()
 
         segs = st.session_state["active_segments"]

@@ -19,16 +19,46 @@ function nearest(points, second) {
 }
 
 function mount(root, setTrigger) {
-  const L = globalThis.L ?? globalThis.leaflet;
   const mapEl = root.querySelector(".replay-map");
-  const map = L.map(mapEl, {preferCanvas: true}).setView([36.4, 127.5], 7);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-  }).addTo(map);
-  const markers = L.layerGroup().addTo(map);
-  const shapes = L.layerGroup().addTo(map);
-  const matches = L.layerGroup().addTo(map);
-  const cursor = L.circleMarker([0, 0], {radius: 8, color: "white", weight: 3, fillColor: "#d94814", fillOpacity: 1, interactive: false});
+  mapEl.tabIndex = 0;
+  const project = ([latitude, longitude]) => ol.proj.fromLonLat([longitude, latitude]);
+  const markers = new ol.source.Vector({wrapX: false});
+  const shapes = new ol.source.Vector({wrapX: false});
+  const matches = new ol.source.Vector({wrapX: false});
+  const cursorSource = new ol.source.Vector({wrapX: false});
+  const view = new ol.View({center: project([36.4, 127.5]), zoom: 7, maxZoom: 19});
+  const map = new ol.Map({
+    target: mapEl,
+    view,
+    layers: [
+      new ol.layer.Tile({source: new ol.source.OSM()}),
+      ...[markers, shapes, matches, cursorSource].map(source => new ol.layer.Vector({source})),
+    ],
+  });
+
+  function pointStyle(color, radius, border = "white", width = 2) {
+    return new ol.style.Style({
+      image: new ol.style.Circle({
+        radius,
+        fill: new ol.style.Fill({color}),
+        stroke: new ol.style.Stroke({color: border, width}),
+      }),
+    });
+  }
+
+  function lineStyle(color, width) {
+    return new ol.style.Style({stroke: new ol.style.Stroke({color, width})});
+  }
+
+  function addFeature(source, geometry, style) {
+    const feature = new ol.Feature(geometry);
+    feature.setStyle(style);
+    source.addFeature(feature);
+    return feature;
+  }
+
+  const cursor = new ol.Feature(new ol.geom.Point(project([0, 0])));
+  cursor.setStyle(pointStyle("#d94814", 8, "white", 3));
   const slider = root.querySelector("input");
   const output = root.querySelector("output");
   const bands = root.querySelector(".replay-bands");
@@ -38,12 +68,27 @@ function mount(root, setTrigger) {
   const stopColor = "#8b5cf6", pathColor = "#376add", selectedColor = "#067868";
   let data, mode, vertices = [], rectangleStart, dragged = false;
   let routes = [], stops = [];
+  const styles = {
+    route: lineStyle(pathColor, 3),
+    routeActive: lineStyle(selectedColor, 6),
+    endpoint: pointStyle(pathColor, 5, pathColor, 2),
+    endpointActive: pointStyle(selectedColor, 7, selectedColor, 2),
+    stop: pointStyle(stopColor, 6),
+    stopActive: pointStyle(selectedColor, 8),
+    match: pointStyle(selectedColor, 4, selectedColor, 1),
+    area: new ol.style.Style({
+      stroke: new ol.style.Stroke({color: "#087e70", width: 2}),
+      fill: new ol.style.Fill({color: "rgba(8, 126, 112, .13)"}),
+    }),
+  };
+
   const fit = coords => {
     if (!coords?.length) return;
     if (coords.every(point => point[0] === coords[0][0] && point[1] === coords[0][1])) {
-      map.setView(coords[0], 16, {animate: false});
+      view.setCenter(project(coords[0]));
+      view.setZoom(16);
     } else {
-      map.fitBounds(coords, {padding: [32, 32], maxZoom: 16, animate: false});
+      view.fit(ol.extent.boundingExtent(coords.map(project)), {padding: [32, 32, 32, 32], maxZoom: 16});
     }
   };
   const overview = () => {
@@ -51,14 +96,15 @@ function mount(root, setTrigger) {
     updateSelection(null);
   };
   function updateSelection(focus) {
-    routes.forEach((layers, index) => layers.forEach(layer => {
+    routes.forEach((features, index) => features.forEach(feature => {
       const active = focus?.kind === "track" && focus.index === index;
-      layer.setStyle({color: active ? selectedColor : pathColor, weight: active ? 6 : 3});
+      const isLine = feature.getGeometry().getType() === "LineString";
+      feature.setStyle(isLine ? (active ? styles.routeActive : styles.route)
+        : (active ? styles.endpointActive : styles.endpoint));
     }));
-    stops.forEach((marker, index) => {
+    stops.forEach((feature, index) => {
       const active = focus?.kind === "stop" && focus.index === index;
-      marker.setStyle({fillColor: active ? selectedColor : stopColor});
-      marker.setRadius(active ? 8 : 6);
+      feature.setStyle(active ? styles.stopActive : styles.stop);
     });
   }
 
@@ -71,22 +117,29 @@ function mount(root, setTrigger) {
     const coordinates = matchingPoint ?? visit?.slice(2) ?? (point && Math.abs(second - point[0]) <= 120 ? point.slice(1) : null);
     status.textContent = matchingPoint ? "영역 안 첫 기록점" : coordinates ? (visit ? "체류 지점" : `가까운 기록점 ${clock(point[0])}`) : "이 시각에 표시할 위치가 없습니다.";
     if (!coordinates) {
-      cursor.remove();
+      if (cursorSource.hasFeature(cursor)) cursorSource.removeFeature(cursor);
       return;
     }
-    cursor.setLatLng(coordinates).addTo(map).bringToFront();
-    if (follow && !map.getBounds().pad(-0.12).contains(coordinates)) map.panTo(coordinates, {animate: false});
+    const location = project(coordinates);
+    cursor.getGeometry().setCoordinates(location);
+    if (!cursorSource.hasFeature(cursor)) cursorSource.addFeature(cursor);
+    const pixel = map.getPixelFromCoordinate(location);
+    const size = map.getSize();
+    if (follow && pixel && size && pixel.some((value, index) => value < size[index] * .12 || value > size[index] * .88)) {
+      view.setCenter(location);
+    }
   }
 
   function drawDay() {
-    markers.clearLayers();
-    const pointMark = (coord, color) => L.circleMarker(coord, {radius: 5, weight: 3, color, fillOpacity: 0.8}).addTo(markers);
-    routes = data.routes.map(route => {
-      const {coords, endpoints} = route;
-      if (!endpoints && coords.length > 1) return [L.polyline(coords, {color: pathColor, weight: 3}).addTo(markers)];
-      return coords.map(coord => pointMark(coord, pathColor));
+    markers.clear();
+    routes = data.routes.map(({coords, endpoints}) => {
+      const points = coords.map(project);
+      if (!endpoints && points.length > 1) {
+        return [addFeature(markers, new ol.geom.LineString(points), styles.route)];
+      }
+      return points.map(point => addFeature(markers, new ol.geom.Point(point), styles.endpoint));
     });
-    stops = data.stops.map(coord => L.circleMarker(coord, {radius: 6, color: "white", weight: 2, fillColor: stopColor, fillOpacity: 1}).addTo(markers));
+    stops = data.stops.map(coord => addFeature(markers, new ol.geom.Point(project(coord)), styles.stop));
     bands.replaceChildren();
     for (const [lo, hi, stay] of data.bands) {
       const band = document.createElement("i");
@@ -104,7 +157,10 @@ function mount(root, setTrigger) {
   function setMode(next) {
     mode = next;
     rectangleStart = null;
-    if (map.dragging) (mode === "rectangle" ? map.dragging.disable() : map.dragging.enable());
+    for (const interaction of map.getInteractions().getArray()) {
+      if (interaction instanceof ol.interaction.DragPan) interaction.setActive(mode !== "rectangle");
+      if (interaction instanceof ol.interaction.DoubleClickZoom) interaction.setActive(!mode);
+    }
     mapEl.classList.toggle("is-drawing", Boolean(mode));
     for (const option of ["rectangle", "polygon"]) tool(option).setAttribute("aria-pressed", String(mode === option));
     hint.textContent = mode === "rectangle" ? "지도에서 대각선 방향으로 드래그하세요."
@@ -113,19 +169,20 @@ function mount(root, setTrigger) {
   }
 
   function drawShape() {
-    shapes.clearLayers();
-    if (vertices.length >= 3) {
-      L.polygon(vertices, {color: "#087e70", weight: 2, fillOpacity: 0.13, interactive: false}).addTo(shapes);
+    shapes.clear();
+    const points = vertices.map(project);
+    if (points.length >= 3) {
+      addFeature(shapes, new ol.geom.Polygon([[...points, points[0]]]), styles.area);
     } else {
-      vertices.forEach(point => L.circleMarker(point, {color: "#087e70", radius: 4, interactive: false}).addTo(shapes));
+      for (const point of points) addFeature(shapes, new ol.geom.Point(point), styles.match);
     }
     tool("search").disabled = vertices.length < 3;
     tool("clear").disabled = !vertices.length;
   }
 
   function rect(end) {
-    const start = rectangleStart;
-    return [[start.lat, start.lng], [start.lat, end.lng], [end.lat, end.lng], [end.lat, start.lng]];
+    const [latitude, longitude] = rectangleStart;
+    return [[latitude, longitude], [latitude, end[1]], [end[0], end[1]], [end[0], longitude]];
   }
 
   function changeMode(next) {
@@ -136,7 +193,7 @@ function mount(root, setTrigger) {
 
   tool("overview").onclick = () => {
     overview();
-    matches.clearLayers();
+    matches.clear();
     setTrigger("overview", true);
   };
   tool("polygon").onclick = () => changeMode("polygon");
@@ -150,30 +207,31 @@ function mount(root, setTrigger) {
     vertices = [];
     setMode(null);
     drawShape();
-    matches.clearLayers();
+    matches.clear();
     setTrigger("area", {vertices: []});
   };
   slider.oninput = () => position(true);
+  const toLatLon = coordinate => ol.proj.toLonLat(coordinate).reverse();
   map.on("click", event => {
     if (mode !== "polygon" || vertices.length >= 100) return;
-    vertices.push([event.latlng.lat, event.latlng.lng]);
+    vertices.push(toLatLon(event.coordinate));
     drawShape();
   });
   mapEl.addEventListener("pointerdown", event => {
-    if (mode !== "rectangle" || event.button !== 0 || event.target.closest(".leaflet-control")) return;
-    rectangleStart = map.mouseEventToLatLng(event);
+    if (mode !== "rectangle" || event.button !== 0 || event.target.closest(".ol-control")) return;
+    rectangleStart = toLatLon(map.getEventCoordinate(event));
     dragged = false;
     mapEl.setPointerCapture(event.pointerId);
   });
   mapEl.addEventListener("pointermove", event => {
     if (!rectangleStart || !mapEl.hasPointerCapture(event.pointerId)) return;
     dragged = true;
-    vertices = rect(map.mouseEventToLatLng(event));
+    vertices = rect(toLatLon(map.getEventCoordinate(event)));
     drawShape();
   });
   mapEl.addEventListener("pointerup", event => {
     if (!rectangleStart || !mapEl.hasPointerCapture(event.pointerId)) return;
-    vertices = dragged ? rect(map.mouseEventToLatLng(event)) : [];
+    vertices = dragged ? rect(toLatLon(map.getEventCoordinate(event))) : [];
     setMode(null);
     drawShape();
   });
@@ -184,7 +242,7 @@ function mount(root, setTrigger) {
     drawShape();
   });
 
-  const resize = new ResizeObserver(() => map.invalidateSize({pan: false}));
+  const resize = new ResizeObserver(() => map.updateSize());
   resize.observe(mapEl);
   return {
     update(next) {
@@ -197,14 +255,14 @@ function mount(root, setTrigger) {
       }
       if (!old || old.dayKey !== data.dayKey) drawDay();
       if (!old || old.focusKey !== data.focusKey || old.dayKey !== data.dayKey) {
-        matches.clearLayers();
+        matches.clear();
         updateSelection(data.focus);
         const focus = data.focus;
         if (focus?.kind === "area") {
           const stride = Math.max(1, Math.ceil(focus.coords.length / 350));
           focus.coords.forEach((coord, index) => {
             if (index % stride !== 0) return;
-            L.circleMarker(coord, {radius: 4, color: selectedColor, fillOpacity: 0.9, interactive: false}).addTo(matches);
+            addFeature(matches, new ol.geom.Point(project(coord)), styles.match);
           });
         }
         if (focus) {
@@ -218,7 +276,7 @@ function mount(root, setTrigger) {
     },
     destroy() {
       resize.disconnect();
-      map.remove();
+      map.dispose();
     },
   };
 }
