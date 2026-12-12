@@ -105,7 +105,7 @@ class TimelineTests(unittest.TestCase):
                 self.assertEqual(lookup_nominatim_public((37.52, 126.98), endpoint).name, "샘플 건물")
             open_url.assert_called_once()
             request = open_url.call_args.args[0]
-            self.assertEqual(request.get_header("User-agent"), "DayReplay-GPX-SKKU/1.0")
+            self.assertEqual(request.get_header("User-agent"), "DayReplay/1.0 (+https://github.com/qwfjop/day-replay)")
             self.assertEqual(
                 parse_qs(urlsplit(request.full_url).query),
                 {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"]},

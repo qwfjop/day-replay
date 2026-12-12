@@ -509,3 +509,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - REQ-2026-12-12-068의 후속 요청으로 사용자가 `qwfjop` 로그인을 마치고 공개 저장소를 선택했다.
 - 추적 파일에서 토큰·키 패턴과 원본 위치 기록이 없음을 확인한 뒤 [qwfjop/day-replay](https://github.com/qwfjop/day-replay)를 공개로 만들고 `main`을 푸시했다. 원격 `main`은 `269c513`이다.
 - 남은 일: Streamlit Community Cloud에서 이 저장소의 `app.py`를 연결해 배포하고, 배포 URL에서 로컬과 같은지 확인한다.
+
+### REQ-2026-12-12-070 — 배포 앱의 공개 Nominatim 장소명 실패
+
+- 사용자가 [배포 앱](https://day-replay.streamlit.app/)의 '자주 방문한 장소'에서 "공개 Nominatim에서 일부 장소(7곳)를 불러오지 못했습니다"를 보고했다.
+- 이 Mac에서 같은 요청은 200으로 응답했다. Streamlit Cloud는 여러 앱이 IP를 함께 써서 요청 제한·차단·시간 초과가 생기기 쉽다고 보고 세 가지를 고쳤다. User-Agent를 저장소 주소가 든 `DayReplay/1.0 (+https://github.com/qwfjop/day-replay)`로 바꾸고 Referer를 추가했다. 공개 요청 시간 제한을 5초에서 10초로 늘렸다. 실패하면 2초·4초 쉬고 최대 3번 시도한다.
+- `test_timeline`의 User-Agent 기대값을 갱신했고 16개 모두 통과했다. 배포 서버의 실제 실패 원인(429/403/시간 초과)은 로그를 볼 수 없어 확인하지 못했다.

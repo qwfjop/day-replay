@@ -1238,7 +1238,7 @@ def read_place_response(request, *, local=False, private=False):
             sleep(wait)
         _RATE_STATE["last_request"] = monotonic()
         if not local and not private:
-            with urlopen(request, timeout=5) as response:
+            with urlopen(request, timeout=10) as response:
                 return json.load(response)
 
         address = urlsplit(request.full_url)
@@ -1267,7 +1267,12 @@ def read_place_response(request, *, local=False, private=False):
 def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
     latitude, longitude = coordinate
     query = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "zoom": 18, "extratags": 1})
-    headers = {"User-Agent": "DayReplay-GPX-SKKU/1.0", "Accept-Language": "ko,en;q=0.8"}
+    # Nominatim 이용 정책에 따라 앱을 알아볼 수 있는 이름과 연락처를 보낸다.
+    headers = {
+        "User-Agent": "DayReplay/1.0 (+https://github.com/qwfjop/day-replay)",
+        "Referer": "https://day-replay.streamlit.app/",
+        "Accept-Language": "ko,en;q=0.8",
+    }
     if token:
         if urlsplit(endpoint).query or urlsplit(endpoint).fragment:
             raise ValueError("Use a Nominatim reverse URL without a query or fragment.")
@@ -1350,12 +1355,16 @@ def run_geocode_job(job: GeocodeJob):
                 job.done = True
                 return
             key, coordinate = job.queue.pop(0)
-        try:
-            place = lookup_nominatim_worker(coordinate, job.endpoint, local=job.local, token=job.token)
-            failed = False
-        except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
-            place = None
-            failed = True
+        place, failed = None, True
+        # 공유 서버에서는 요청 제한(429)이나 시간 초과가 잦아 2초, 4초 쉬고 다시 시도한다.
+        for attempt in range(3):
+            try:
+                place = lookup_nominatim_worker(coordinate, job.endpoint, local=job.local, token=job.token)
+                failed = False
+                break
+            except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
+                if attempt < 2 and job.cancel.wait(2 ** (attempt + 1)):
+                    return
         if job.cancel.is_set():
             return
         with job.lock:
