@@ -515,3 +515,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 사용자가 [배포 앱](https://day-replay.streamlit.app/)의 '자주 방문한 장소'에서 "공개 Nominatim에서 일부 장소(7곳)를 불러오지 못했습니다"를 보고했다.
 - 이 Mac에서 같은 요청은 200으로 응답했다. Streamlit Cloud는 여러 앱이 IP를 함께 써서 요청 제한·차단·시간 초과가 생기기 쉽다고 보고 세 가지를 고쳤다. User-Agent를 저장소 주소가 든 `DayReplay/1.0 (+https://github.com/qwfjop/day-replay)`로 바꾸고 Referer를 추가했다. 공개 요청 시간 제한을 5초에서 10초로 늘렸다. 실패하면 2초·4초 쉬고 최대 3번 시도한다.
 - `test_timeline`의 User-Agent 기대값을 갱신했고 16개 모두 통과했다. 배포 서버의 실제 실패 원인(429/403/시간 초과)은 로그를 볼 수 없어 확인하지 못했다.
+
+### REQ-2026-12-12-071 — 장소명 API 대화 정리와 배포 실패 해결안
+
+- REQ-2026-12-12-070의 후속이다. 재시도 반영 뒤에도 배포 앱에서 7곳 모두 실패하고 "조회된 장소명이 없습니다"가 표시됐다. 전부 실패하므로 일시 제한보다 Streamlit Cloud 공유 IP에서의 차단(403) 가능성이 크다고 판단했다. 배포 로그는 확인하지 못했다.
+- REQ-2026-12-11-032~046의 장소 API 결정(카카오 → Nominatim 통일 → 카카오 → OSM 복귀, 공개 Nominatim은 샘플·채점용 전용, 로컬·전용 Nominatim은 일반 업로드용)을 정리했다.
+- 해결안으로 샘플 장소명 미리 저장, 방문자 브라우저에서 Nominatim 조회, Photon 대체, 카카오 로컬 API, 전용 Nominatim 서버를 비교해 제시했다. 코드는 바꾸지 않았다.
