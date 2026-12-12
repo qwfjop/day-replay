@@ -490,3 +490,10 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - `app.py`의 `segment_transport`는 구글 이동수단 표시가 없는 GPX 경로에 모델 예측을 먼저 쓰고 '(AI 예측)'을 붙인다. 모델을 못 읽으면 기존 속도 규칙으로 돌아간다. '속도와 활동' 페이지에 'AI 이동수단 예측' 막대 그래프·표와 평가 지표 설명을 추가했다. `requirements.txt`에 `xgboost==2.1.4`를 추가했다.
 - 확인: pyflakes 통과, `test_timeline` 16개 통과, 샘플 7일 예측 결과 12월 1~6일은 도보, KTX가 있는 12월 7일은 기차 144분·도보 89분으로 혼합 이동. 이 Mac에는 libomp가 없고 샌드박스에서 brew 설치가 막혀 Anaconda의 libomp를 `DYLD_FALLBACK_LIBRARY_PATH`로 지정해 검증했다. 브라우저 화면과 배포 환경 실행은 확인하지 않았다.
 - 남은 일: 가중치 재배포 가능 여부 결정 전까지 가중치는 Git·배포에 넣지 않았다. 샘플의 체류 구간도 도보로 예측되는 한계가 있다.
+
+### REQ-2026-12-12-067 — 배포 가능 여부와 로컬·배포 동작 일치
+
+- 사용자는 제출이 배포 앱으로 이루어지므로 로컬과 배포 버전이 같아야 한다고 했다.
+- 확인 결과 Git 원격 저장소와 배포 URL이 아직 없어 배포 버전은 없다. 로컬과 배포 코드는 같은 `app.py`지만 동작 차이가 두 가지 있었다. (1) `.nominatim/` 폴더가 있으면 로컬 Nominatim을 자동으로 써서 업로드 기록 장소명이 로컬에서만 나왔다. (2) 모델 가중치가 `.gitignore`에 있어 배포에서는 AI 예측이 빠진다.
+- (1)은 `local_nominatim_endpoint`가 `NOMINATIM_LOCAL_REVERSE_URL` 환경 변수만 보도록 바꿔 기본 실행이 배포와 같게 했다. `.nominatim/start-day-replay.sh`는 이 변수를 직접 설정하므로 그대로 동작한다. Streamlit Community Cloud(Linux)에서 xgboost가 쓰는 OpenMP를 위해 `packages.txt`에 `libgomp1`을 넣었다.
+- (2)는 GeoLife 재배포 조건과 관련된 사용자 결정으로 남겼다. pyflakes와 `test_timeline` 16개 통과. GitHub CLI는 `ryujonghyeok` 계정으로 로그인되어 있다.

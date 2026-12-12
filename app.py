@@ -1368,13 +1368,9 @@ def run_geocode_job(job: GeocodeJob):
                 return
 
 
+# 배포 앱과 같게 동작하도록 로컬 Nominatim은 환경 변수로 지정했을 때만 쓴다.
 def local_nominatim_endpoint():
-    endpoint = os.getenv("NOMINATIM_LOCAL_REVERSE_URL")
-    if endpoint is not None:
-        return endpoint.strip()
-    if Path(__file__).with_name(".nominatim").joinpath("pgdata", "PG_VERSION").is_file():
-        return "http://127.0.0.1:8088/reverse"
-    return ""
+    return os.getenv("NOMINATIM_LOCAL_REVERSE_URL", "").strip()
 
 
 def private_nominatim_config():
