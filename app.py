@@ -28,6 +28,7 @@ import pandas as pd
 import streamlit as st
 
 from commons_photo import find_commons_photo
+from transport_model import load_metrics, predict_windows
 
 
 # ---------------------------------------------------------------------------
@@ -419,9 +420,33 @@ def classify_mode(speed_kmh):
     return "Transit"
 
 
+def predicted_mode_seconds(segment):
+    """GeoLife 모델이 1분 창마다 예측한 이동수단을 기록 시간(초)으로 합친다. 모델이 없으면 None."""
+    points = tuple(
+        (point.timestamp.timestamp(), point.coordinate[0], point.coordinate[1])
+        for point in segment if point.timestamp is not None
+    )
+    windows = predict_windows(points)
+    if windows is None:
+        return None
+    seconds = {}
+    for _, duration, mode in windows:
+        seconds[mode] = seconds.get(mode, 0.0) + duration
+    return seconds
+
+
 def segment_transport(segment):
     if segment[0].kind == "activity" or len(segment) == 1:
         return TRANSPORT_LABELS.get(segment[-1].transport, "❔ 이동수단 미상")
+
+    # 구글 기록에 이동수단이 없는 경로는 GeoLife 모델 예측을 먼저 쓴다.
+    if not any(point.transport for point in segment):
+        predicted = predicted_mode_seconds(segment)
+        if predicted:
+            mode = max(predicted, key=predicted.get)
+            if predicted[mode] < sum(predicted.values()) * 0.7:
+                return "🔀 혼합 이동 (AI 예측)"
+            return TRANSPORT_LABELS[mode] + " (AI 예측)"
 
     durations = {}
     estimated = set()
@@ -1781,6 +1806,54 @@ def page_speed_activity():
     mode_df = pd.DataFrame(mode_rows)
     show_bar_chart(mode_df, "이동 유형", "시간 (분)", height=220)
     st.dataframe(mode_df, hide_index=True, width="stretch")
+
+    st.divider()
+    render_ai_prediction(day_segments)
+
+
+def render_ai_prediction(day_segments):
+    st.subheader("🤖 AI 이동수단 예측 (GeoLife 모델)")
+    predicted_seconds = {}
+    model_ready = True
+    for segment in day_segments:
+        if segment[0].kind != "path":
+            continue
+        seconds = predicted_mode_seconds(segment)
+        if seconds is None:
+            model_ready = False
+            break
+        for mode, value in seconds.items():
+            predicted_seconds[mode] = predicted_seconds.get(mode, 0.0) + value
+
+    if not model_ready:
+        st.info("이동수단 예측 모델을 불러오지 못해 속도 기준 추정만 표시합니다.")
+        return
+    if not predicted_seconds:
+        st.info("예측하려면 1분 안에 기록점이 4개 이상 있는 경로가 필요합니다.")
+        return
+
+    total = sum(predicted_seconds.values())
+    predicted_df = pd.DataFrame(
+        [
+            {
+                "이동수단": TRANSPORT_LABELS[mode],
+                "시간 (분)": round(seconds / 60.0, 1),
+                "비율 (%)": round(seconds / total * 100, 1),
+            }
+            for mode, seconds in sorted(predicted_seconds.items(), key=lambda item: -item[1])
+        ]
+    )
+    show_bar_chart(predicted_df, "이동수단", "시간 (분)", height=220)
+    st.dataframe(predicted_df, hide_index=True, width="stretch")
+
+    metrics = load_metrics()
+    if metrics:
+        st.caption(
+            f"경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화 등 12개 특징으로 예측합니다. "
+            f"학습에 쓰지 않은 GeoLife 사용자 {metrics['held_out_user_count']}명 기준 "
+            f"정확도 {metrics['accuracy'] * 100:.1f}%, macro F1 {metrics['macro_f1']:.2f}입니다. "
+            "버스와 자동차, 지하철과 도보는 자주 헷갈립니다."
+        )
 
 
 def page_multiday():

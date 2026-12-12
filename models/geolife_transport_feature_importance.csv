@@ -1,0 +1,13 @@
+﻿feature,importance
+duration_s,0.04507479
+speed_max_kmh,0.04510786
+straightness,0.04574291
+stop_fraction,0.04623163
+bearing_change_mean_deg,0.04834235
+abs_accel_mean_kmh_s,0.059975218
+speed_std_kmh,0.071238816
+n_edges,0.082003504
+speed_p90_kmh,0.11183627
+distance_sum_m,0.13250755
+speed_median_kmh,0.15314698
+speed_mean_kmh,0.15879206

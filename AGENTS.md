@@ -37,7 +37,7 @@
 
 날짜 선택은 Streamlit 기본 선택 상자 세 개(연도·월·일)를 사용한다. 선택한 연도에 기록이 있는 월과 선택한 월에 기록이 있는 날짜만 표시한다. 분석 화면 간 날짜 선택을 유지하고, 영역 검색 결과에서 선택한 날짜로 이동한다. 타임라인 경로 구간은 구글 기록의 이동수단 또는 GPX 속도 기반 추정치를 아이콘과 텍스트로 표시한다. 이동 시간의 70%를 차지하는 유형이 없으면 혼합 이동, 판정할 기록이 없으면 미상으로 표시한다.
 
-GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_colab.ipynb`를 추가했다. Colab T4에서 공식 GeoLife 데이터를 내려받아 사용자 단위로 평가하고 XGBoost JSON 가중치·메타데이터를 만들도록 구성했으며, 아직 노트북 실행·모델 학습·앱 통합은 하지 않았다. GeoLife 재배포 조건을 확인하기 전에는 모델 가중치를 공개 배포물에 넣지 않는다.
+GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_colab.ipynb`를 추가했다. Colab T4에서 공식 GeoLife 데이터를 내려받아 사용자 단위로 평가하고 XGBoost JSON 가중치·메타데이터를 만들도록 구성했으며, 아직 노트북 실행·모델 학습·앱 통합은 하지 않았다. GeoLife 재배포 조건을 확인하기 전에는 모델 가중치를 공개 배포물에 넣지 않는다. 2026년 12월 12일 Colab 결과(사용자 단위 평가 정확도 60.4%, macro F1 0.44)를 `models/`에 넣고 `transport_model.py`로 앱에 연결했다(REQ-2026-12-12-066). 가중치 JSON은 `.gitignore`로 Git에서 제외했다. 이 Mac에서 xgboost를 쓰려면 `brew install libomp`가 필요하다.
 
 ## 요청 이력
 
@@ -482,3 +482,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 사용자가 Colab에서 requests 버전 고정에 따른 pip 충돌과 nvidia-smi 미설치 오류를 보여 주며 필요한 수정만 하고 추가 테스트는 생략해 달라고 요청했다.
 - 노트북에서 requests 버전 고정을 제거하고, nvidia-smi 호출 대신 PyTorch CUDA 장치 확인과 XGBoost CUDA probe를 사용하도록 수정했다. 커밋 `0e97fef`에 저장했다.
 - 사용자 요청에 따라 추가 테스트와 Colab 학습은 실행하지 않았다.
+
+### REQ-2026-12-12-066 — GeoLife 모델 번들 반영과 이동수단 예측
+
+- REQ-2026-12-12-063·065의 후속 요청으로 사용자가 Colab에서 받은 `geolife_transport_model_bundle.zip`을 반영해 예측하도록 요청했다.
+- 번들 4개 파일을 `models/`에 두고 `transport_model.py`를 추가했다. 노트북과 같은 규칙(구간 1~300초, 250 km/h 이하, 1분 창, 창당 3구간 이상)으로 12개 특징을 만들고 XGBoost `multi:softprob` 결과의 argmax를 이동수단으로 쓴다.
+- `app.py`의 `segment_transport`는 구글 이동수단 표시가 없는 GPX 경로에 모델 예측을 먼저 쓰고 '(AI 예측)'을 붙인다. 모델을 못 읽으면 기존 속도 규칙으로 돌아간다. '속도와 활동' 페이지에 'AI 이동수단 예측' 막대 그래프·표와 평가 지표 설명을 추가했다. `requirements.txt`에 `xgboost==2.1.4`를 추가했다.
+- 확인: pyflakes 통과, `test_timeline` 16개 통과, 샘플 7일 예측 결과 12월 1~6일은 도보, KTX가 있는 12월 7일은 기차 144분·도보 89분으로 혼합 이동. 이 Mac에는 libomp가 없고 샌드박스에서 brew 설치가 막혀 Anaconda의 libomp를 `DYLD_FALLBACK_LIBRARY_PATH`로 지정해 검증했다. 브라우저 화면과 배포 환경 실행은 확인하지 않았다.
+- 남은 일: 가중치 재배포 가능 여부 결정 전까지 가중치는 Git·배포에 넣지 않았다. 샘플의 체류 구간도 도보로 예측되는 한계가 있다.
