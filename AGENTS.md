@@ -476,3 +476,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 파일과 Git 로그를 읽었다. 주제는 지하철 경로 안내에서 'Day Replay — 위치 기록 탐색기'로 바뀌어 있었다(앱: `app.py`, 지도 `replay_map/`, Commons 사진 `commons_photo.py`). 최신 커밋은 deb9d3b이며 GeoLife 학습 노트북 추가가 마지막 작업이다.
 - 미완료: 보고서(`EC_final_2026_2.ipynb`) 코드셀 0개로 미작성, 웹 배포 미완(배포 서버 연결 안 됨), eTL 제출 ZIP 없음, GeoLife 노트북 실행·모델 학습·앱 통합 미완. 마감은 내일 2026-12-13 23:59.
 - 변경 파일은 이 문서뿐이다.
+
+### REQ-2026-12-12-065 — Colab 의존성 충돌 및 CUDA 확인 수정
+
+- 사용자가 Colab에서 requests 버전 고정에 따른 pip 충돌과 nvidia-smi 미설치 오류를 보여 주며 필요한 수정만 하고 추가 테스트는 생략해 달라고 요청했다.
+- 노트북에서 requests 버전 고정을 제거하고, nvidia-smi 호출 대신 PyTorch CUDA 장치 확인과 XGBoost CUDA probe를 사용하도록 수정했다. 커밋 `0e97fef`에 저장했다.
+- 사용자 요청에 따라 추가 테스트와 Colab 학습은 실행하지 않았다.
