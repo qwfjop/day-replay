@@ -45,6 +45,7 @@ NOMINATIM_POLICY_URL = "https://operations.osmfoundation.org/policies/nominatim/
 PUBLIC_NOMINATIM_STOP_LIMIT = 10
 KAKAO_COORD2ADDRESS_URL = "https://dapi.kakao.com/v2/local/geo/coord2address.json"
 KAKAO_PROVIDER = "카카오맵"
+OSM_PROVIDER = "OpenStreetMap (Nominatim)"
 
 
 GOOGLE_TRANSPORT = {
@@ -1454,16 +1455,20 @@ def grading_gpx_checkbox_key():
     return f"grading-gpx-{digest}"
 
 
+def use_kakao():
+    """카카오 키가 있고 사이드바에서 카카오맵을 골랐는지 확인한다."""
+    return bool(kakao_api_key()) and st.session_state.get("place_provider", KAKAO_PROVIDER) == KAKAO_PROVIDER
+
+
 def resolve_geocode_provider():
     source = st.session_state["active_source"]
     endpoint = local_nominatim_endpoint()
     sample = source == "sample"
-    # 카카오 키가 있으면 샘플은 바로, 업로드 기록은 왼쪽 메뉴에서 켰을 때 카카오맵으로 조회한다.
-    kakao_key = "" if endpoint else kakao_api_key()
-    if kakao_key:
+    # 사이드바에서 카카오맵을 고르면 샘플은 바로, 업로드 기록은 조회를 켰을 때 카카오맵으로 찾는다.
+    if use_kakao():
         if not sample and not st.session_state.get("kakao_places_enabled", False):
             return None, "", False, "", "왼쪽 메뉴에서 카카오맵 장소 조회를 켜면 장소나 주소가 표시됩니다."
-        return KAKAO_PROVIDER, KAKAO_COORD2ADDRESS_URL, False, kakao_key, None
+        return KAKAO_PROVIDER, KAKAO_COORD2ADDRESS_URL, False, kakao_api_key(), None
     private_endpoint, token = ("", "") if sample or endpoint else private_nominatim_config()
     if sample or not (endpoint or (private_endpoint and token)):
         endpoint = os.getenv("NOMINATIM_REVERSE_URL", NOMINATIM_REVERSE_URL).strip()
@@ -2048,14 +2053,22 @@ def main():
         }
     )
     st.sidebar.caption(f"현재 기록 · {active_dataset_label()}")
-    if st.session_state["active_source"] == "upload" and not local_nominatim_endpoint():
-        if kakao_api_key():
-            st.sidebar.checkbox(
-                "업로드 기록의 체류 장소 자동 조회",
-                key="kakao_places_enabled",
-                help="켜면 체류 지점 좌표만 카카오맵 로컬 API로 보내 건물명이나 주소를 찾습니다.",
-            )
-        elif all(private_nominatim_config()):
+    if kakao_api_key():
+        st.sidebar.radio(
+            "장소명 불러오기",
+            [KAKAO_PROVIDER, OSM_PROVIDER],
+            key="place_provider",
+            help="체류 지점의 장소명을 어느 서비스에서 찾을지 고릅니다. 바꾸면 장소명을 다시 불러옵니다.",
+        )
+    uploaded = st.session_state["active_source"] == "upload"
+    if uploaded and use_kakao():
+        st.sidebar.checkbox(
+            "업로드 기록의 체류 장소 자동 조회",
+            key="kakao_places_enabled",
+            help="켜면 체류 지점 좌표만 카카오맵 로컬 API로 보내 건물명이나 주소를 찾습니다.",
+        )
+    elif uploaded and not local_nominatim_endpoint():
+        if all(private_nominatim_config()):
             st.sidebar.checkbox(
                 "업로드 기록의 체류 장소 자동 조회",
                 key="private_places_enabled",
