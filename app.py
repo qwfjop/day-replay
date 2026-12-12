@@ -1651,6 +1651,7 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
             {
                 "장소명": representative_name,
                 "방문 횟수": visits,
+                "체류 좌표 수": len({coord_key(coord) for coord in coords}),
                 "총 체류 시간 (분)": total_min,
                 "평균 체류 (분)": round(total_min / visits, 1),
                 "방문 일수": len(days_set),
@@ -1852,6 +1853,10 @@ def render_motion(stats):
 
 
 def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg):
+    st.caption(
+        f"DBSCAN으로 {PLACE_CLUSTER_RADIUS_M}m 이내로 연결된 체류 좌표를 한 장소로 집계합니다. "
+        "주변에 다른 체류 좌표가 없는 곳은 개별로 표시합니다."
+    )
     if disabled_msg:
         st.info(disabled_msg)
         return True
@@ -1872,6 +1877,9 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
     if not rows:
         st.info("조회된 장소명이 없습니다.")
         return True
+
+    merged_count = sum(row["체류 좌표 수"] > 1 for row in rows)
+    st.caption(f"여러 좌표를 묶은 장소 {merged_count}곳 · 전체 {len(rows)}곳")
 
     top_visited = rows[0]
     top_stay = max(rows, key=lambda row: (row["총 체류 시간 (분)"], row["방문 횟수"]))

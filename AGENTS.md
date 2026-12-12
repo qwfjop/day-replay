@@ -570,3 +570,7 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 ### REQ-2026-12-12-080 — 로컬과 Streamlit 제출용 소스 통합
 
 - 사용자는 로컬과 Streamlit 배포에 같은 과제 소스를 사용하라고 요청했다. DBSCAN 집계와 사진 제거 변경을 배포에 사용하는 day-replay 저장소의 main에 반영한다.
+
+### REQ-2026-12-12-081 — DBSCAN 적용 결과 표시
+
+- 자주 방문한 장소 페이지 상단에 DBSCAN 집계 기준을 표시하고, 조회 완료 후 여러 좌표가 합쳐진 장소 수를 표시한다. 기존 DBSCAN은 화면에 별도 표시가 없었다. 배포 URL의 화면은 웹 도구에서 확인하지 못했다.
