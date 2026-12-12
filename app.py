@@ -36,8 +36,6 @@ from transport_model import load_metrics, predict_windows
 # ---------------------------------------------------------------------------
 
 SEOUL = ZoneInfo("Asia/Seoul")
-MODE_LABELS = {"Stopped": "정지", "Walking": "도보", "Cycling": "자전거", "Transit": "차량 이동"}
-MODES = tuple(MODE_LABELS)
 EARTH_RADIUS_M = 6371000.0
 MAX_VALID_SPEED_KMH = 150.0
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
@@ -101,7 +99,7 @@ class DayStats:
     avg_moving_kmh: float
     max_speed_kmh: float
     mode_minutes: dict[str, float]
-    profile: list[dict]
+    legs: dict
     stops: list[Stop]
 
 
@@ -413,68 +411,104 @@ def _cluster_to_stop(cluster, min_duration_s):
     )
 
 
-def classify_mode(speed_kmh):
-    if speed_kmh < 1.0:
-        return "Stopped"
-    if speed_kmh < 7.0:
-        return "Walking"
-    if speed_kmh < 20.0:
-        return "Cycling"
-    return "Transit"
+MODE_COLORS = {
+    "Walking": "#2f9e44", "Running": "#e8590c", "Cycling": "#1098ad", "Car": "#e03131",
+    "Bus": "#f08c00", "Subway": "#7048e8", "Train": "#1c7ed6",
+}
+MIN_LEG_SECONDS = 180
+MAX_LEG_GAP_SECONDS = 120
 
 
-def predicted_mode_seconds(segment):
-    """GeoLife 모델이 1분 창마다 예측한 이동수단을 기록 시간(초)으로 합친다. 모델이 없으면 None."""
-    points = tuple(
-        (point.timestamp.timestamp(), point.coordinate[0], point.coordinate[1])
-        for point in segment if point.timestamp is not None
-    )
-    windows = predict_windows(points)
-    if windows is None:
-        return None
-    seconds = {}
-    for _, duration, mode in windows:
-        seconds[mode] = seconds.get(mode, 0.0) + duration
-    return seconds
+@dataclass(frozen=True)
+class Leg:
+    start: datetime
+    end: datetime
+    mode: str
+    moving_seconds: float
+    distance_m: float
+    coords: tuple
+
+    @property
+    def speed_kmh(self):
+        return self.distance_m / self.moving_seconds * 3.6 if self.moving_seconds > 0 else 0.0
+
+    @property
+    def label(self):
+        return TRANSPORT_LABELS.get(self.mode, "❔ 이동수단 미상")
+
+
+def segment_legs(segment, stops=()):
+    """경로를 1분마다 AI로 예측하고, 같은 이동수단이 이어지는 시간을 한 이동 구간으로 묶는다."""
+    timed = [point for point in segment if point.timestamp is not None]
+    windows = predict_windows(tuple((point.timestamp.timestamp(), *point.coordinate) for point in timed))
+    if not windows:
+        return []
+
+    # 체류 지점에 머문 시간과 겹치는 1분 창은 이동이 아니므로 뺀다.
+    stays = [(stop.start.timestamp(), stop.end.timestamp()) for stop in stops]
+    rows = [row for row in windows if not any(lo < row[0] + 60 and row[0] < hi for lo, hi in stays)]
+
+    def join(legs, row, keep_mode=False):
+        start, moving, mode, distance = row["start"], row["moving"], row["mode"], row["distance"]
+        last = legs[-1] if legs else None
+        if last and start - last["end"] <= MAX_LEG_GAP_SECONDS and (keep_mode or last["mode"] == mode):
+            last["end"] = row["end"]
+            last["moving"] += moving
+            last["distance"] += distance
+        else:
+            legs.append(dict(row))
+
+    merged = []
+    for start, moving, mode, distance in rows:
+        join(merged, {"start": start, "end": start + 60, "mode": mode, "moving": moving, "distance": distance})
+    # 3분보다 짧게 끊긴 예측은 흔들림인 경우가 많아 바로 앞 구간에 붙인 뒤, 같은 수단끼리 다시 합친다.
+    smoothed = []
+    for leg in merged:
+        join(smoothed, leg, keep_mode=leg["end"] - leg["start"] < MIN_LEG_SECONDS)
+    final = []
+    for leg in smoothed:
+        join(final, leg)
+
+    legs = []
+    for leg in final:
+        points = [point for point in timed if leg["start"] <= point.timestamp.timestamp() <= leg["end"]]
+        if len(points) < 2:
+            continue
+        legs.append(Leg(points[0].timestamp, points[-1].timestamp, leg["mode"], leg["moving"],
+                        leg["distance"], tuple(point.coordinate for point in points)))
+    return legs
+
+
+def day_legs(segments, stops):
+    """날짜의 경로 구간마다 이동 구간 목록을 만든다. {경로 번호: [Leg, ...]}"""
+    return {index: segment_legs(segment, stops) for index, segment in enumerate(segments) if segment[0].kind == "path"}
+
+
+def flat_legs(stats):
+    """경로 순서대로 모든 이동 구간을 한 줄로 늘어놓는다."""
+    return [leg for index in sorted(stats.legs) for leg in stats.legs[index]]
+
+
+def mode_label(mode):
+    return "⏸ 정지" if mode == "Stopped" else TRANSPORT_LABELS.get(mode, "❔ 이동수단 미상")
 
 
 def segment_transport(segment):
     if segment[0].kind == "activity" or len(segment) == 1:
         return TRANSPORT_LABELS.get(segment[-1].transport, "❔ 이동수단 미상")
-
-    # 구글 기록에 이동수단이 없는 경로는 GeoLife 모델 예측을 먼저 쓴다.
-    if not any(point.transport for point in segment):
-        predicted = predicted_mode_seconds(segment)
-        if predicted:
-            mode = max(predicted, key=predicted.get)
-            if predicted[mode] < sum(predicted.values()) * 0.7:
-                return "🔀 혼합 이동 (AI 예측)"
-            return TRANSPORT_LABELS[mode] + " (AI 예측)"
-
-    durations = {}
-    estimated = set()
-    for first, last in zip(segment, segment[1:]):
-        if first.timestamp is None or last.timestamp is None:
-            continue
-        seconds = (last.timestamp - first.timestamp).total_seconds()
-        if seconds <= 0:
-            continue
-        mode = last.transport
-        if not mode:
-            speed = haversine_meters(first.coordinate, last.coordinate) / seconds * 3.6
-            if not (1 <= speed <= MAX_VALID_SPEED_KMH) or seconds > 300:
-                continue
-            mode = classify_mode(speed)
-            estimated.add(mode)
-        durations[mode] = durations.get(mode, 0) + seconds
-
-    if not durations:
+    seconds = {}
+    for leg in segment_legs(segment):
+        seconds[leg.mode] = seconds.get(leg.mode, 0.0) + leg.moving_seconds
+    if not seconds:
+        # 기록점이 드문 구글 경로는 AI가 예측하지 못하므로 구글이 기록한 이동수단을 보인다.
+        recorded = [point.transport for point in segment if point.transport]
+        if recorded:
+            return TRANSPORT_LABELS.get(max(set(recorded), key=recorded.count), "❔ 이동수단 미상")
         return "❔ 이동수단 미상"
-    mode = max(durations, key=durations.get)
-    if durations[mode] < sum(durations.values()) * 0.7:
+    mode = max(seconds, key=seconds.get)
+    if seconds[mode] < sum(seconds.values()) * 0.7:
         return "🔀 혼합 이동"
-    suffix = " 추정" if mode in estimated else ""
-    return TRANSPORT_LABELS[mode] + suffix
+    return TRANSPORT_LABELS[mode]
 
 
 def merge_intervals(intervals):
@@ -492,8 +526,6 @@ def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0):
     moving_seconds = 0.0
     stopped_seconds = 0.0
     max_speed_kmh = 0.0
-    mode_seconds = {mode: 0.0 for mode in MODES}
-    profile = []
     all_times = []
     explicit_stays = merge_intervals(
         (segment[0].timestamp, segment[-1].timestamp)
@@ -522,7 +554,6 @@ def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0):
             if speed_kmh > MAX_VALID_SPEED_KMH:
                 speed_kmh = 0.0
 
-            mode = classify_mode(speed_kmh)
             if speed_kmh >= 1.0:
                 i = bisect_left(stay_ends, prev.timestamp)
                 observed_movement = dt
@@ -531,30 +562,26 @@ def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0):
                     overlap = (min(end, curr.timestamp) - max(start, prev.timestamp)).total_seconds()
                     observed_movement -= max(0.0, overlap)
                     i += 1
-                mode_seconds[mode] += observed_movement
                 moving_seconds += observed_movement
                 if observed_movement > 0:
                     max_speed_kmh = max(max_speed_kmh, speed_kmh)
             else:
                 stationary_intervals.append((prev.timestamp, curr.timestamp))
 
-            profile.append(
-                {
-                    "time": curr.timestamp,
-                    "distance_km": round(distance_m / 1000.0, 3),
-                    "speed_kmh": round(speed_kmh, 2),
-                    "mode": mode,
-                }
-            )
-
     stopped_seconds = sum((end - start).total_seconds() for start, end in merge_intervals(stationary_intervals))
-    mode_seconds["Stopped"] = stopped_seconds
 
     elapsed_seconds = (max(all_times) - min(all_times)).total_seconds() if len(all_times) >= 2 else 0.0
     distance_km = distance_m / 1000.0
     avg_moving_kmh = (distance_km / (moving_seconds / 3600.0)) if moving_seconds > 0 else 0.0
-    mode_minutes = {mode: round(seconds / 60.0, 1) for mode, seconds in mode_seconds.items()}
     stops = detect_stops(segments, max_radius_m=stop_radius_m, min_duration_s=stop_min_minutes * 60.0)
+
+    # 이동수단별 시간은 AI가 예측한 이동 구간으로 센다.
+    legs = day_legs(segments, stops)
+    mode_seconds = {"Stopped": stopped_seconds}
+    for leg_list in legs.values():
+        for leg in leg_list:
+            mode_seconds[leg.mode] = mode_seconds.get(leg.mode, 0.0) + leg.moving_seconds
+    mode_minutes = {mode: round(seconds / 60.0, 1) for mode, seconds in mode_seconds.items()}
 
     return DayStats(
         distance_km=distance_km,
@@ -564,7 +591,7 @@ def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0):
         avg_moving_kmh=avg_moving_kmh,
         max_speed_kmh=max_speed_kmh,
         mode_minutes=mode_minutes,
-        profile=profile,
+        legs=legs,
         stops=stops,
     )
 
@@ -580,9 +607,9 @@ def build_markdown_log(day, stats):
         f"- **이동 중 평균 속도** {stats.avg_moving_kmh:.1f} km/h (최고 {stats.max_speed_kmh:.1f} km/h)",
         f"- **체류 지점** {len(stats.stops)}곳 (정지 시간 {stats.stopped_seconds / 60:.0f}분)",
     ]
-    lines.extend(["", "## 이동 유형별 시간 (추정)"])
-    for mode in MODES:
-        lines.append(f"- **{MODE_LABELS[mode]}** {stats.mode_minutes.get(mode, 0.0):.1f}분")
+    lines.extend(["", "## 이동수단별 시간 (AI 예측)"])
+    for mode, minutes in stats.mode_minutes.items():
+        lines.append(f"- **{mode_label(mode)}** {minutes:.1f}분")
 
     lines.extend(["", "## 체류 지점"])
     if stats.stops:
@@ -889,7 +916,9 @@ def select_area_day(row, day):
     st.session_state[timeline_selection_key(row["day"])] = None
 
 
-def show_map(route_days, day, stops, selection):
+def show_map(route_days, day, stats, selection):
+    stops = stats.stops
+    legs = flat_legs(stats)
     identity = dataset_key()
     if st.session_state.get("area_dataset") != identity:
         st.session_state["area_dataset"] = identity
@@ -912,16 +941,20 @@ def show_map(route_days, day, stops, selection):
     })
     visits = []
     bands = []
-    for segment in segments:
+    for index, segment in enumerate(segments):
         times = [seconds_of_day(point.timestamp) for point in segment if point.timestamp]
         if not times:
             continue
         start, end = min(times), max(times)
         if segment[0].kind == "visit":
             visits.append([start, end, *segment[0].coordinate])
-        elif segment[0].kind == "path":
-            bands.append([start, end, False])
-    bands.extend([seconds_of_day(stop.start), seconds_of_day(stop.end), True] for stop in stops)
+        elif segment[0].kind == "path" and not stats.legs.get(index):
+            bands.append([start, end, False, None])
+    # 이동 구간은 이동수단 색으로 지도 선과 시간 막대에 함께 칠한다.
+    moves = [[seconds_of_day(leg.start), seconds_of_day(leg.end), leg.label, round(leg.speed_kmh)] for leg in legs]
+    bands.extend([lo, hi, False, MODE_COLORS[leg.mode]] for (lo, hi, _, _), leg in zip(moves, legs))
+    bands.extend([seconds_of_day(stop.start), seconds_of_day(stop.end), True, None] for stop in stops)
+    legend = list({leg.label: MODE_COLORS[leg.mode] for leg in legs}.items())
     first = min(([timed[0][0]] if timed else []) + [visit[0] for visit in visits], default=None)
 
     focus, focus_key = None, "overview"
@@ -932,6 +965,9 @@ def show_map(route_days, day, stops, selection):
         if kind == "stop" and index < len(stops):
             stop = stops[index]
             focus = {"kind": kind, "index": index, "coords": [stop.coordinate], "second": seconds_of_day(stop.start)}
+        elif kind == "leg" and index < len(legs):
+            leg = legs[index]
+            focus = {"kind": kind, "index": index, "coords": list(leg.coords), "second": seconds_of_day(leg.start)}
         elif kind == "track" and index < len(segments):
             segment = segments[index]
             begin = next((point.timestamp for point in segment if point.timestamp), None)
@@ -948,6 +984,8 @@ def show_map(route_days, day, stops, selection):
             "dataset": identity, "dayKey": f"{identity}:{day}:{[(stop.start.isoformat(), stop.end.isoformat()) for stop in stops]}",
             "routes": routes, "stops": [stop.coordinate for stop in stops],
             "bounds": bounds, "timed": timed, "visits": visits, "bands": bands, "first": first,
+            "legs": [{"coords": list(leg.coords), "color": MODE_COLORS[leg.mode]} for leg in legs],
+            "moves": moves, "legend": legend,
             "focus": focus, "focusKey": focus_key, "vertices": st.session_state.get("area_vertices", []),
         },
         on_area_change=lambda: None,
@@ -979,7 +1017,7 @@ def show_map(route_days, day, stops, selection):
         for row in rows:
             label = f"{row['day']:%Y-%m-%d} · {row['start']:%H:%M}–{row['end']:%H:%M} · 기록점 {row['count']}개"
             st.button(label, key=f"area-row-{row['day']}", on_click=select_area_day, args=(row, day))
-    st.caption("파란색은 경로와 이동 끝점, 보라색은 체류 지점, 주황색은 선택 시각의 위치입니다.")
+    st.caption("선 색은 AI가 예측한 이동수단, 회색 점은 체류 지점, 주황색 점은 선택 시각의 위치입니다.")
 
 
 def render_kpis(stats, *, compact=False):
@@ -1186,14 +1224,12 @@ def page_home():
     col1, col2 = st.columns(2)
     with col1:
         st.markdown("**🗺️ 지도와 타임라인**")
-        st.write("시간축을 움직여 위치를 보고, 지도에서 영역을 그려 기록을 찾을 수 있습니다.")
+        st.write("AI가 예측한 이동수단을 시간과 지도 위에 색으로 함께 보여 줍니다. 시간축을 움직이면 그 순간의 위치와 속도가 보입니다.")
         st.markdown("**📅 날짜별 비교**")
         st.write("여러 날의 이동 거리, 이동 시간, 정지 시간, 체류 지점 수를 비교합니다.")
         st.markdown("**🏆 자주 방문한 장소**")
         st.write("모든 날짜의 체류 지점 장소명을 불러온 뒤 가장 자주 방문한 장소를 집계합니다.")
     with col2:
-        st.markdown("**📈 속도와 활동**")
-        st.write("시각별 속도 변화와 이동 유형별 시간을 확인합니다.")
         st.markdown("**📥 이동 기록과 내보내기**")
         st.write("선택한 날짜의 이동 기록을 Markdown, CSV, GPX로 내려받습니다.")
 
@@ -1201,7 +1237,7 @@ def page_home():
     st.markdown(
         """
         1. 위에서 **샘플 기록**을 선택하거나 GPX·Google 타임라인 JSON을 올리세요.
-        2. 왼쪽 메뉴에서 **지도와 타임라인**, **속도와 활동**, **날짜별 비교**, **자주 방문한 장소**, **이동 기록과 내보내기** 중 하나를 선택하세요.
+        2. 왼쪽 메뉴에서 **지도와 타임라인**, **날짜별 비교**, **자주 방문한 장소**, **이동 기록과 내보내기** 중 하나를 선택하세요.
         3. 화면 상단에서 **날짜**와 **최소 체류 시간**을 조정하고 결과를 살펴보세요.
         """
     )
@@ -1210,7 +1246,7 @@ def page_home():
         st.markdown(
             """
             - **체류 지점**은 Google 타임라인의 방문 기록과 GPX에서 추정한 체류를 포함합니다. GPX는 연속 기록점이 **30 m** 이내에서 설정한 시간 이상 이어지면 체류로 표시합니다.
-            - **이동 유형**은 속도로 추정합니다. 1 km/h 미만은 **정지**, 1 이상 7 미만은 **도보**, 7 이상 20 미만은 **자전거**, 20 이상은 **차량 이동**으로 분류합니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
+            - **이동수단**은 AI가 예측합니다. 경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화로 도보, 달리기, 자전거, 자동차, 버스, 지하철, 기차 중 하나를 고릅니다. 체류 시간은 빼고, 3분보다 짧게 바뀐 예측은 앞 구간에 합칩니다. 기록점이 드물어 예측할 수 없는 구글 경로는 구글이 기록한 이동수단을 보입니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
             - **개인정보 처리** 시 업로드 파일은 세션의 임시 메모리에서 처리하며, 앱은 파일을 디스크나 로그에 남기지 않습니다.
             """
         )
@@ -1647,8 +1683,13 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
         if place:
             label = f"{label} · {place.name}"
         events.append((stop.start, label, "stop", index))
+    # AI가 이동수단을 예측한 경로는 이동 구간마다, 예측하지 못한 경로는 통째로 한 항목으로 보인다.
+    for index, leg in enumerate(flat_legs(stats)):
+        label = (f"{leg.label} · {leg.start:%H:%M}–{leg.end:%H:%M} · "
+                 f"{leg.distance_m / 1000:.1f} km · 평균 {leg.speed_kmh:.0f} km/h")
+        events.append((leg.start, label, "leg", index))
     for index, segment in enumerate(day_segments):
-        if segment[0].kind == "visit":
+        if segment[0].kind == "visit" or stats.legs.get(index):
             continue
         times = [point.timestamp for point in segment if point.timestamp is not None]
         first = min(times) if times else None
@@ -1658,7 +1699,7 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
     events.sort(key=lambda event: event[0] or datetime.max.replace(tzinfo=SEOUL))
 
     st.subheader("타임라인")
-    track_count = sum(segment[0].kind != "visit" for segment in day_segments)
+    track_count = sum(kind in ("leg", "track") for _, _, kind, _ in events)
     st.caption(f"체류 지점 {len(stats.stops)}곳 · 이동 구간 {track_count}개 · 한국 시간")
     key = timeline_selection_key(day)
     if not events:
@@ -1694,6 +1735,13 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
                     st.caption("이 좌표에서 건물명이나 주소를 찾지 못했습니다.")
             elif job is not None and not done:
                 st.caption("이 지점의 장소명을 불러오는 중입니다...")
+        elif selected_kind == "leg":
+            leg = flat_legs(stats)[selected_index]
+            st.info(
+                f"**{leg.label}** · {leg.start:%H:%M}–{leg.end:%H:%M} "
+                f"({(leg.end - leg.start).total_seconds() / 60:.0f}분) · {leg.distance_m / 1000:.2f} km · "
+                f"평균 {leg.speed_kmh:.1f} km/h · 기록점 {len(leg.coords)}개"
+            )
         else:
             st.caption(f"이 구간의 위치 기록점 {len(day_segments[selected_index])}개")
 
@@ -1737,7 +1785,55 @@ def page_map_timeline():
 
     with map_col:
         st.header("지도")
-        show_map(route_days, day, stats.stops, st.session_state.get(timeline_selection_key(day)))
+        show_map(route_days, day, stats, st.session_state.get(timeline_selection_key(day)))
+        render_motion(stats)
+
+
+def render_motion(stats):
+    """언제 어떤 이동수단으로 얼마나 빨리 움직였는지 시간축 그래프와 표로 보여 준다."""
+    st.subheader("이동 흐름")
+    legs = flat_legs(stats)
+    if not legs:
+        st.info("AI가 이동수단을 예측하려면 1분 안에 기록점이 4개 이상 있는 경로가 필요합니다.")
+        return
+    leg_df = pd.DataFrame(
+        {
+            "시작": leg.start, "끝": leg.end, "이동수단": leg.label,
+            "평균 속도 (km/h)": round(leg.speed_kmh, 1), "거리 (km)": round(leg.distance_m / 1000, 2),
+        }
+        for leg in legs
+    )
+    colors = {leg.label: MODE_COLORS[leg.mode] for leg in legs}
+    chart = alt.Chart(leg_df).mark_bar(opacity=0.9).encode(
+        x=alt.X("시작:T", title="시각", axis=alt.Axis(format="%H:%M")),
+        x2="끝:T",
+        y=alt.Y("평균 속도 (km/h):Q", scale=alt.Scale(domainMin=0)),
+        color=alt.Color("이동수단:N", scale=alt.Scale(domain=list(colors), range=list(colors.values())),
+                        legend=alt.Legend(orient="bottom", title=None)),
+        tooltip=[
+            alt.Tooltip("이동수단:N"), alt.Tooltip("시작:T", format="%H:%M"), alt.Tooltip("끝:T", format="%H:%M"),
+            alt.Tooltip("평균 속도 (km/h):Q"), alt.Tooltip("거리 (km):Q"),
+        ],
+    ).properties(height=220)
+    st.altair_chart(chart, width="stretch")
+
+    total_minutes = sum(stats.mode_minutes.values())
+    summary_df = pd.DataFrame(
+        {
+            "이동수단": mode_label(mode), "시간 (분)": minutes,
+            "비율 (%)": round(minutes / total_minutes * 100, 1) if total_minutes else 0.0,
+        }
+        for mode, minutes in sorted(stats.mode_minutes.items(), key=lambda item: -item[1])
+    )
+    st.dataframe(summary_df, hide_index=True, width="stretch")
+
+    metrics = load_metrics()
+    if metrics:
+        st.caption(
+            "경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화 등 12가지 특징으로 이동수단을 예측합니다. "
+            f"학습에 쓰지 않은 사람 {metrics['held_out_user_count']}명의 기록으로 시험한 정확도는 "
+            f"{metrics['accuracy'] * 100:.1f}%입니다. 버스와 자동차, 지하철과 도보는 헷갈릴 수 있습니다."
+        )
 
 
 def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg):
@@ -1836,97 +1932,6 @@ def show_bar_chart(data, category, value, height):
         tooltip=[alt.Tooltip(category, type="nominal"), alt.Tooltip(value, type="quantitative")],
     )
     st.altair_chart(chart.properties(height=height), width="stretch")
-
-
-def page_speed_activity():
-    st.title("📈 속도와 활동")
-    route_days, _, day, params = render_analysis_controls(show_day_picker=True)
-    if route_days is None:
-        return
-    stop_min_minutes = params
-    day_segments = route_days.get(day, [])
-    stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
-
-    render_kpis(stats)
-
-    profile_df = pd.DataFrame(stats.profile)
-
-    st.subheader("속도 변화 (km/h)")
-    if not profile_df.empty:
-        speed_chart = alt.Chart(profile_df).mark_area(clip=True).encode(
-            x=alt.X("time:T", title="시각"),
-            y=alt.Y("speed_kmh:Q", title="속도 (km/h)", scale=alt.Scale(domain=[0, max(1.0, profile_df["speed_kmh"].max())])),
-            tooltip=[
-                alt.Tooltip("time:T", title="시각", format="%H:%M"),
-                alt.Tooltip("speed_kmh:Q", title="속도 (km/h)"),
-            ],
-        ).properties(height=260).interactive(bind_x=True, bind_y=False)
-        st.altair_chart(speed_chart, width="stretch")
-    else:
-        st.info("속도를 계산하려면 시각이 서로 다른 경로 기록점이 두 개 이상 필요합니다.")
-
-    st.divider()
-    st.subheader("이동 유형별 시간 (추정)")
-    total_min = sum(stats.mode_minutes.values())
-    mode_rows = [
-        {
-            "이동 유형": MODE_LABELS[mode],
-            "시간 (분)": stats.mode_minutes[mode],
-            "비율 (%)": round(stats.mode_minutes[mode] / total_min * 100, 1) if total_min > 0 else 0.0,
-        }
-        for mode in MODES
-    ]
-    mode_df = pd.DataFrame(mode_rows)
-    show_bar_chart(mode_df, "이동 유형", "시간 (분)", height=220)
-    st.dataframe(mode_df, hide_index=True, width="stretch")
-
-    st.divider()
-    render_ai_prediction(day_segments)
-
-
-def render_ai_prediction(day_segments):
-    st.subheader("🤖 AI 이동수단 예측 (GeoLife 모델)")
-    predicted_seconds = {}
-    model_ready = True
-    for segment in day_segments:
-        if segment[0].kind != "path":
-            continue
-        seconds = predicted_mode_seconds(segment)
-        if seconds is None:
-            model_ready = False
-            break
-        for mode, value in seconds.items():
-            predicted_seconds[mode] = predicted_seconds.get(mode, 0.0) + value
-
-    if not model_ready:
-        st.info("이동수단 예측 모델을 불러오지 못해 속도 기준 추정만 표시합니다.")
-        return
-    if not predicted_seconds:
-        st.info("예측하려면 1분 안에 기록점이 4개 이상 있는 경로가 필요합니다.")
-        return
-
-    total = sum(predicted_seconds.values())
-    predicted_df = pd.DataFrame(
-        [
-            {
-                "이동수단": TRANSPORT_LABELS[mode],
-                "시간 (분)": round(seconds / 60.0, 1),
-                "비율 (%)": round(seconds / total * 100, 1),
-            }
-            for mode, seconds in sorted(predicted_seconds.items(), key=lambda item: -item[1])
-        ]
-    )
-    show_bar_chart(predicted_df, "이동수단", "시간 (분)", height=220)
-    st.dataframe(predicted_df, hide_index=True, width="stretch")
-
-    metrics = load_metrics()
-    if metrics:
-        st.caption(
-            f"경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화 등 12개 특징으로 예측합니다. "
-            f"학습에 쓰지 않은 GeoLife 사용자 {metrics['held_out_user_count']}명 기준 "
-            f"정확도 {metrics['accuracy'] * 100:.1f}%, macro F1 {metrics['macro_f1']:.2f}입니다. "
-            "버스와 자동차, 지하철과 도보는 자주 헷갈립니다."
-        )
 
 
 def page_multiday():
@@ -2043,7 +2048,6 @@ def main():
             ],
             "분석": [
                 st.Page(page_map_timeline, title="지도와 타임라인", icon="🗺️"),
-                st.Page(page_speed_activity, title="속도와 활동", icon="📈"),
                 st.Page(page_multiday, title="날짜별 비교", icon="📅"),
                 st.Page(page_visited_places, title="자주 방문한 장소", icon="🏆"),
             ],

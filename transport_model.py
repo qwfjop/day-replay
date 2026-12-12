@@ -1,4 +1,4 @@
-"""GeoLife로 학습한 XGBoost 모델로 GPS 경로의 이동수단을 1분 단위로 예측한다."""
+"""공개 GPS 이동 기록으로 학습한 XGBoost 모델로 GPS 경로의 이동수단을 1분 단위로 예측한다."""
 
 from functools import lru_cache
 import json
@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 
 MODEL_DIR = Path(__file__).parent / "models"
-MODEL_PATH = MODEL_DIR / "geolife_transport_xgb.json"
-METADATA_PATH = MODEL_DIR / "geolife_transport_metadata.json"
-METRICS_PATH = MODEL_DIR / "geolife_transport_metrics.json"
+MODEL_PATH = MODEL_DIR / "transport_xgb.json"
+METADATA_PATH = MODEL_DIR / "transport_metadata.json"
+METRICS_PATH = MODEL_DIR / "transport_metrics.json"
 
 
 @lru_cache(maxsize=1)
@@ -107,7 +107,7 @@ def window_features(points, metadata):
 
 @lru_cache(maxsize=512)
 def predict_windows(points):
-    """1분 창마다 (창 시작 초, 기록 시간 초, 예측 이동수단) 목록을 돌려준다. 모델이 없으면 None."""
+    """1분 창마다 (창 시작 초, 기록 시간 초, 예측 이동수단, 이동 거리 m) 목록을 돌려준다. 모델이 없으면 None."""
     loaded = load_model()
     if loaded is None:
         return None
@@ -123,4 +123,4 @@ def predict_windows(points):
     class_ids = booster.predict(matrix).argmax(axis=1)
     names = [metadata["class_id_to_name"][str(class_id)] for class_id in class_ids]
     starts = features["window"] * metadata["window_seconds"]
-    return tuple(zip(starts.tolist(), features["duration_s"].tolist(), names))
+    return tuple(zip(starts.tolist(), features["duration_s"].tolist(), names, features["distance_sum_m"].tolist()))

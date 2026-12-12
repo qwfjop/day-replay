@@ -23,6 +23,7 @@ function mount(root, setTrigger) {
   mapEl.tabIndex = 0;
   const project = ([latitude, longitude]) => ol.proj.fromLonLat([longitude, latitude]);
   const markers = new ol.source.Vector({wrapX: false});
+  const legSource = new ol.source.Vector({wrapX: false});
   const shapes = new ol.source.Vector({wrapX: false});
   const matches = new ol.source.Vector({wrapX: false});
   const cursorSource = new ol.source.Vector({wrapX: false});
@@ -32,7 +33,7 @@ function mount(root, setTrigger) {
     view,
     layers: [
       new ol.layer.Tile({source: new ol.source.OSM()}),
-      ...[markers, shapes, matches, cursorSource].map(source => new ol.layer.Vector({source})),
+      ...[markers, legSource, shapes, matches, cursorSource].map(source => new ol.layer.Vector({source})),
     ],
   });
 
@@ -64,13 +65,14 @@ function mount(root, setTrigger) {
   const bands = root.querySelector(".replay-bands");
   const status = root.querySelector(".replay-status");
   const hint = root.querySelector(".replay-hint");
+  const legend = root.querySelector(".replay-legend");
   const tool = mode => root.querySelector(`[data-mode="${mode}"]`);
-  const stopColor = "#8b5cf6", pathColor = "#376add", selectedColor = "#067868";
+  const stopColor = "#495057", pathColor = "#9aa5b1", selectedColor = "#067868";
   let data, mode, vertices = [], rectangleStart, dragged = false;
-  let routes = [], stops = [];
+  let routes = [], stops = [], legs = [];
   const styles = {
     route: lineStyle(pathColor, 3),
-    routeActive: lineStyle(selectedColor, 6),
+    routeActive: lineStyle(selectedColor, 9),
     endpoint: pointStyle(pathColor, 5, pathColor, 2),
     endpointActive: pointStyle(selectedColor, 7, selectedColor, 2),
     stop: pointStyle(stopColor, 6),
@@ -102,6 +104,12 @@ function mount(root, setTrigger) {
       feature.setStyle(isLine ? (active ? styles.routeActive : styles.route)
         : (active ? styles.endpointActive : styles.endpoint));
     }));
+    legs.forEach((feature, index) => {
+      const active = focus?.kind === "leg" && focus.index === index;
+      const color = feature.get("color");
+      // 선택한 이동 구간은 진한 테두리를 둘러 더 굵게 보인다.
+      feature.setStyle(active ? [lineStyle("#1b1f24", 10), lineStyle(color, 6)] : lineStyle(color, 5));
+    });
     stops.forEach((feature, index) => {
       const active = focus?.kind === "stop" && focus.index === index;
       feature.setStyle(active ? styles.stopActive : styles.stop);
@@ -115,7 +123,10 @@ function mount(root, setTrigger) {
     const visit = data?.visits.find(item => item[0] <= second && second <= item[1]);
     const point = nearest(data?.timed ?? [], second);
     const coordinates = matchingPoint ?? visit?.slice(2) ?? (point && Math.abs(second - point[0]) <= 120 ? point.slice(1) : null);
-    status.textContent = matchingPoint ? "영역 안 첫 기록점" : coordinates ? (visit ? "체류 지점" : `가까운 기록점 ${clock(point[0])}`) : "이 시각에 표시할 위치가 없습니다.";
+    const move = data?.moves.find(item => item[0] <= second && second <= item[1]);
+    const where = matchingPoint ? "영역 안 첫 기록점" : visit ? "체류 지점" : point ? `가까운 기록점 ${clock(point[0])}` : "";
+    status.textContent = !coordinates ? "이 시각에 표시할 위치가 없습니다."
+      : move ? `${move[2]} · 평균 ${move[3]} km/h · ${where}` : where;
     if (!coordinates) {
       if (cursorSource.hasFeature(cursor)) cursorSource.removeFeature(cursor);
       return;
@@ -139,11 +150,24 @@ function mount(root, setTrigger) {
       }
       return points.map(point => addFeature(markers, new ol.geom.Point(point), styles.endpoint));
     });
+    legSource.clear();
+    legs = data.legs.map(({coords, color}) => {
+      const feature = addFeature(legSource, new ol.geom.LineString(coords.map(project)), lineStyle(color, 5));
+      feature.set("color", color);
+      return feature;
+    });
     stops = data.stops.map(coord => addFeature(markers, new ol.geom.Point(project(coord)), styles.stop));
+    legend.replaceChildren(...data.legend.map(([label, color]) => {
+      const item = document.createElement("span");
+      item.style.setProperty("--mode-color", color);
+      item.textContent = label;
+      return item;
+    }));
     bands.replaceChildren();
-    for (const [lo, hi, stay] of data.bands) {
+    for (const [lo, hi, stay, color] of data.bands) {
       const band = document.createElement("i");
       if (stay) band.className = "stay";
+      if (color) band.style.background = color;
       band.style.left = `${lo / 864}%`;
       band.style.width = `${(hi - lo) / 864}%`;
       bands.append(band);

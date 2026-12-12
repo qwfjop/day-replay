@@ -15,7 +15,10 @@
 .replay-label output { font-weight: 650; font-variant-numeric: tabular-nums; }
 .replay-bands { height: 8px; border-radius: 6px; background: #e3eaf1; position: relative; overflow: hidden; }
 .replay-bands i { position: absolute; inset-block: 0; background: #376add; min-width: 2px; }
-.replay-bands i.stay { background: #8b5cf6; }
+.replay-bands i.stay { background: #495057; }
+.replay-legend { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .5rem .1rem 0; font-size: .82rem; }
+.replay-legend span::before { content: ""; display: inline-block; width: 1.1rem; height: .3rem;
+  border-radius: 2px; margin-right: .35rem; vertical-align: middle; background: var(--mode-color); }
 .replay-time input { width: 100%; margin: .25rem 0 0; accent-color: #087e70; }
 .replay-ticks { display: flex; justify-content: space-between; font-size: .74rem; font-variant-numeric: tabular-nums; }
 

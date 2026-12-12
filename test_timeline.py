@@ -145,10 +145,15 @@ class TimelineTests(unittest.TestCase):
         self.assertGreater(day5_stats.stopped_seconds, 0)
         self.assertGreaterEqual(len(day5_stats.stops), 2)
         self.assertGreater(day5_stats.mode_minutes["Walking"], 0)
-        self.assertGreater(day5_stats.mode_minutes["Transit"], 0)
+        self.assertGreater(day5_stats.mode_minutes["Stopped"], 0)
 
-        day4_stats = analyze_day(route_days[date(2026, 12, 4)], stop_min_minutes=2.0)
-        self.assertGreater(day4_stats.mode_minutes["Cycling"], 0)
+        # AI가 예측한 이동 구간은 체류 시간과 겹치지 않고, KTX를 탄 날에는 기차가 나온다.
+        from app import flat_legs
+        for leg in flat_legs(day5_stats):
+            for stop in day5_stats.stops:
+                self.assertFalse(stop.start < leg.start < stop.end and stop.start < leg.end < stop.end)
+        day7_stats = analyze_day(route_days[date(2026, 12, 7)], stop_min_minutes=2.0)
+        self.assertGreater(day7_stats.mode_minutes["Train"], 60)
 
         md = build_markdown_log(date(2026, 12, 5), day5_stats)
         self.assertIn("# Day Replay 이동 기록 — 2026-12-05", md)
@@ -200,7 +205,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(days[date(2026, 12, 6)][0][0].coordinate, (37.7, 127.2))
         self.assertEqual(analyze_day(days[date(2026, 12, 5)]).distance_km, 0)
 
-    def test_segment_transport_prefers_recorded_mode_and_labels_estimates(self):
+    def test_segment_transport_uses_recorded_endpoints_and_ai_for_paths(self):
         from app import segment_transport
         recorded = [{"startTime": "2026-12-05T09:00:00+09:00", "endTime": "2026-12-05T09:05:00+09:00",
                      "activity": {"topCandidate": {"type": "IN_TRAIN"}}},
@@ -214,8 +219,8 @@ class TimelineTests(unittest.TestCase):
             <trkpt lat="37.501" lon="127.0"><time>2026-12-05T09:02:00+09:00</time></trkpt>
             <trkpt lat="37.505" lon="127.0"><time>2026-12-05T09:04:00+09:00</time></trkpt>
         </trkseg></trk></gpx>""")[0]
-        self.assertEqual(segment_transport(gpx[:2]), "🚶 도보 추정")
-        self.assertEqual(segment_transport(gpx), "🔀 혼합 이동")
+        # 1분에 기록점이 너무 적으면 AI가 예측하지 않는다.
+        self.assertEqual(segment_transport(gpx), "❔ 이동수단 미상")
         self.assertEqual(segment_transport(gpx[:1]), "❔ 이동수단 미상")
 
     def test_area_search_includes_boundary_and_multiple_dates(self):
