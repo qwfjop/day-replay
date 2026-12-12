@@ -1,9 +1,8 @@
 """Day Replay — Location History Explorer."""
 
-from bisect import bisect_left
-from calendar import Calendar
+from bisect import bisect_left, bisect_right
 import csv
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 import hashlib
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -45,6 +44,23 @@ NOMINATIM_POLICY_URL = "https://operations.osmfoundation.org/policies/nominatim/
 PUBLIC_NOMINATIM_STOP_LIMIT = 10
 
 
+GOOGLE_TRANSPORT = {
+    "WALKING": "Walking", "RUNNING": "Running", "CYCLING": "Cycling",
+    "IN_PASSENGER_VEHICLE": "Car", "IN_CAR": "Car", "DRIVING": "Car",
+    "IN_BUS": "Bus", "IN_TRAIN": "Train", "IN_SUBWAY": "Subway",
+    "IN_TRAM": "Tram", "IN_FERRY": "Ferry", "SAILING": "Ferry",
+    "FLYING": "Flight", "IN_MOTORCYCLE": "Motorcycle", "MOTORCYCLING": "Motorcycle",
+    "IN_VEHICLE": "Transit", "IN_TRANSIT": "Transit",
+}
+
+TRANSPORT_LABELS = {
+    "Walking": "🚶 도보", "Running": "🏃 달리기", "Cycling": "🚲 자전거",
+    "Car": "🚗 자동차", "Transit": "🚗 차량 이동", "Bus": "🚌 버스", "Train": "🚆 기차",
+    "Subway": "🚇 지하철", "Tram": "🚋 트램", "Ferry": "⛴️ 선박", "Flight": "✈️ 비행기",
+    "Motorcycle": "🏍️ 오토바이",
+}
+
+
 @dataclass(frozen=True)
 class TrackPoint:
     coordinate: tuple[float, float]
@@ -52,6 +68,7 @@ class TrackPoint:
     elevation: float | None = None
     kind: str = "path"
     visit_start: datetime | None = None
+    transport: str = ""
 
 
 @dataclass(frozen=True)
@@ -193,6 +210,7 @@ def read_google_timeline(data):
         raise ValueError("Google 지도 앱에서 내보낸 타임라인 JSON을 선택하세요.")
 
     paths, visits, activities = [], [], []
+    transport_intervals = []
     seen_points = set()
     for record in records:
         if not isinstance(record, dict):
@@ -235,8 +253,13 @@ def read_google_timeline(data):
 
         activity = record.get("activity")
         if isinstance(activity, dict) and start and end and start <= end:
+            candidate = activity.get("topCandidate")
+            activity_type = candidate.get("type") if isinstance(candidate, dict) else activity.get("type")
+            transport = GOOGLE_TRANSPORT.get(activity_type.upper(), "") if isinstance(activity_type, str) else ""
+            if transport:
+                transport_intervals.append((start, end, transport))
             endpoints = [
-                TrackPoint(coordinate, when, kind="activity")
+                TrackPoint(coordinate, when, kind="activity", transport=transport)
                 for coordinate, when in (
                     (google_coordinate(activity.get("start")), start),
                     (google_coordinate(activity.get("end")), end),
@@ -245,6 +268,18 @@ def read_google_timeline(data):
             ]
             if endpoints:
                 activities.append(endpoints)
+
+    if transport_intervals:
+        transport_intervals.sort()
+        starts = [interval[0] for interval in transport_intervals]
+        for path in paths:
+            for index in range(1, len(path)):
+                first, last = path[index - 1], path[index]
+                interval_index = bisect_right(starts, first.timestamp) - 1
+                if interval_index >= 0:
+                    _, end, transport = transport_intervals[interval_index]
+                    if first.timestamp < last.timestamp <= end:
+                        path[index] = replace(last, transport=transport)
 
     logged = sorted((point for path in paths for point in path), key=lambda point: point.timestamp)
     path_times = [point.timestamp for point in logged]
@@ -382,6 +417,36 @@ def classify_mode(speed_kmh):
     if speed_kmh < 20.0:
         return "Cycling"
     return "Transit"
+
+
+def segment_transport(segment):
+    if segment[0].kind == "activity" or len(segment) == 1:
+        return TRANSPORT_LABELS.get(segment[-1].transport, "❔ 이동수단 미상")
+
+    durations = {}
+    estimated = set()
+    for first, last in zip(segment, segment[1:]):
+        if first.timestamp is None or last.timestamp is None:
+            continue
+        seconds = (last.timestamp - first.timestamp).total_seconds()
+        if seconds <= 0:
+            continue
+        mode = last.transport
+        if not mode:
+            speed = haversine_meters(first.coordinate, last.coordinate) / seconds * 3.6
+            if not (1 <= speed <= MAX_VALID_SPEED_KMH) or seconds > 300:
+                continue
+            mode = classify_mode(speed)
+            estimated.add(mode)
+        durations[mode] = durations.get(mode, 0) + seconds
+
+    if not durations:
+        return "❔ 이동수단 미상"
+    mode = max(durations, key=durations.get)
+    if durations[mode] < sum(durations.values()) * 0.7:
+        return "🔀 혼합 이동"
+    suffix = " 추정" if mode in estimated else ""
+    return TRANSPORT_LABELS[mode] + suffix
 
 
 def merge_intervals(intervals):
@@ -920,8 +985,32 @@ def render_kpis(stats, *, compact=False):
             )
 
 
+def record_calendar_component():
+    assets = Path(__file__).with_name("replay_map")
+    return st.components.v2.component(
+        "day_replay_calendar",
+        html=(
+            '<label class="record-calendar">날짜 선택'
+            '<input type="text" aria-label="날짜 선택" autocomplete="off">'
+            '</label>'
+        ),
+        css=(assets / "flatpickr.min.css").read_text(encoding="utf-8") + """
+            .record-calendar { display: block; font-size: .875rem; }
+            .record-calendar .flatpickr-wrapper { display: block; margin-top: .35rem; }
+            .record-calendar input {
+                box-sizing: border-box; width: 100%; cursor: pointer; padding: .55rem .75rem;
+                color: var(--st-text-color, #243244);
+                background: var(--st-secondary-background-color, #f0f2f6);
+                border: 1px solid var(--st-border-color, #cbd2d9); border-radius: .5rem;
+                font: inherit; font-size: 1rem;
+            }
+        """,
+        js=(assets / "flatpickr.min.js").read_text(encoding="utf-8") + "\n" + (assets / "calendar.js").read_text(encoding="utf-8"),
+    )
+
+
 def render_record_calendar(dates):
-    available = {day for day in dates if day is not None}
+    available = sorted(day for day in dates if day is not None)
     requested = st.session_state.pop("area_requested_day", None)
     if not available:
         st.caption("날짜 미상 · 시각 정보가 있는 기록이 없습니다.")
@@ -930,68 +1019,26 @@ def render_record_calendar(dates):
     day = st.session_state.get("calendar_day")
     if requested in available:
         day = requested
-        st.session_state["calendar_month"] = day.replace(day=1)
         st.session_state["show_undated"] = False
     elif day not in available:
-        day = max(available)
+        day = available[-1]
     st.session_state["calendar_day"] = day
 
-    months = sorted({item.replace(day=1) for item in available})
-    month = st.session_state.get("calendar_month")
-    if month not in months:
-        month = day.replace(day=1)
-    month_index = months.index(month)
-
-    def choose_day(value):
-        st.session_state["calendar_day"] = value
+    allowed = {value.isoformat(): value for value in available}
+    result = record_calendar_component()(
+        key="record_calendar",
+        data={"selected": day.isoformat(), "dates": list(allowed)},
+        on_select_change=lambda: None,
+    )
+    value = result.get("select")
+    selected = allowed.get(value) if isinstance(value, str) else None
+    if selected is not None and selected != day:
+        st.session_state["calendar_day"] = selected
         st.session_state["show_undated"] = False
-
-    with st.popover(f"📅 날짜 선택 · {day:%Y-%m-%d}", key="record_calendar", width="stretch"):
-        st.html("""
-            <style>
-            .st-key-record_calendar_grid [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
-            .st-key-record_calendar_grid [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
-                min-width: 0 !important;
-                width: auto !important;
-                flex-basis: 0 !important;
-            }
-            .st-key-record_calendar_grid [data-testid="stButton"] button { padding-inline: 0.2rem; }
-            </style>
-        """)
-        with st.container(key="record_calendar_grid"):
-            render_calendar_grid(month, months, month_index, available, day, choose_day)
-
+        st.rerun()
     if None in dates and st.checkbox("날짜 미상 기록 보기", key="show_undated"):
         return None
     return day
-
-
-def render_calendar_grid(month, months, month_index, available, selected_day, choose_day):
-    prev_col, month_col, next_col = st.columns([1, 3, 1], gap=None)
-    prev_col.button(
-        "‹", key="calendar_previous", help="기록이 있는 이전 달",
-        disabled=month_index == 0, on_click=st.session_state.update,
-        kwargs={"calendar_month": months[max(0, month_index - 1)]},
-    )
-    month_col.markdown(f"**{month.year}년 {month.month}월**", text_alignment="center")
-    next_col.button(
-        "›", key="calendar_next", help="기록이 있는 다음 달",
-        disabled=month_index == len(months) - 1, on_click=st.session_state.update,
-        kwargs={"calendar_month": months[min(len(months) - 1, month_index + 1)]},
-    )
-
-    for column, name in zip(st.columns(7, gap=None), "일월화수목금토"):
-        column.caption(name, text_alignment="center")
-    for week in Calendar(firstweekday=6).monthdatescalendar(month.year, month.month):
-        for column, value in zip(st.columns(7, gap=None), week):
-            if value.month != month.month:
-                continue
-            column.button(
-                str(value.day), key=f"calendar-{value.isoformat()}", width="stretch",
-                type="primary" if value == selected_day else "secondary",
-                disabled=value not in available, on_click=choose_day, args=(value,),
-            )
-
 
 
 def render_analysis_controls(show_day_picker=True, *, stacked=False):
@@ -1056,7 +1103,6 @@ def page_home():
                 st.session_state["active_source"] = "sample"
                 st.session_state["active_segments"] = segments
                 st.session_state["active_errors"] = errors
-                st.session_state.pop("calendar_month", None)
                 st.session_state.pop("calendar_day", None)
                 st.session_state.pop("upload_signature", None)
             st.caption(
@@ -1078,7 +1124,6 @@ def page_home():
                     st.session_state["active_source"] = "upload"
                     st.session_state["active_segments"] = segments
                     st.session_state["active_errors"] = errors
-                    st.session_state.pop("calendar_month", None)
                     st.session_state.pop("calendar_day", None)
             if st.button("샘플 기록으로 돌아가기"):
                 segments, errors = load_day(sample_uploads())
@@ -1086,7 +1131,6 @@ def page_home():
                 st.session_state["active_segments"] = segments
                 st.session_state["active_errors"] = errors
                 st.session_state.pop("upload_signature", None)
-                st.session_state.pop("calendar_month", None)
                 st.session_state.pop("calendar_day", None)
                 st.rerun()
 
@@ -1497,7 +1541,7 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
         first = min(times) if times else None
         duration = f"{first:%H:%M}–{max(times):%H:%M}" if first else "시각 미상"
         label = "이동 끝점" if segment[0].kind == "activity" else "경로 구간"
-        events.append((first, f"〰️ {duration} · {label} {index + 1}", "track", index))
+        events.append((first, f"{segment_transport(segment)} · {duration} · {label} {index + 1}", "track", index))
     events.sort(key=lambda event: event[0] or datetime.max.replace(tzinfo=SEOUL))
 
     st.subheader("타임라인")

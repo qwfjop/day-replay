@@ -188,6 +188,24 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(days[date(2026, 12, 6)][0][0].coordinate, (37.7, 127.2))
         self.assertEqual(analyze_day(days[date(2026, 12, 5)]).distance_km, 0)
 
+    def test_segment_transport_prefers_recorded_mode_and_labels_estimates(self):
+        from app import segment_transport
+        recorded = [{"startTime": "2026-12-05T09:00:00+09:00", "endTime": "2026-12-05T09:05:00+09:00",
+                     "activity": {"topCandidate": {"type": "IN_TRAIN"}}},
+                    {"timelinePath": [{"point": "37.50°, 127.0°", "time": "2026-12-05T09:00:00+09:00"},
+                                      {"point": "37.501°, 127.0°", "time": "2026-12-05T09:05:00+09:00"}]}]
+        segments, errors = load_day(("android.json", json.dumps({"semanticSegments": recorded}).encode()))
+        self.assertFalse(errors)
+        self.assertEqual(segment_transport(segments[0]), "🚆 기차")
+        gpx = read_track(b"""<gpx><trk><trkseg>
+            <trkpt lat="37.50" lon="127.0"><time>2026-12-05T09:00:00+09:00</time></trkpt>
+            <trkpt lat="37.501" lon="127.0"><time>2026-12-05T09:02:00+09:00</time></trkpt>
+            <trkpt lat="37.505" lon="127.0"><time>2026-12-05T09:04:00+09:00</time></trkpt>
+        </trkseg></trk></gpx>""")[0]
+        self.assertEqual(segment_transport(gpx[:2]), "🚶 도보 추정")
+        self.assertEqual(segment_transport(gpx), "🔀 혼합 이동")
+        self.assertEqual(segment_transport(gpx[:1]), "❔ 이동수단 미상")
+
     def test_area_search_includes_boundary_and_multiple_dates(self):
         from app import search_area
         segments = read_track(self.gpx)
