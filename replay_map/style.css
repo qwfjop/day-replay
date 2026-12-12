@@ -7,7 +7,7 @@
 }
 .replay-tools button[aria-pressed="true"] { background: #17665a; color: white; }
 .replay-tools button:disabled { opacity: .55; cursor: default; }
-.replay-map { height: 465px; border-radius: .65rem; background: #e6edf1; }
+.replay-map { height: clamp(465px, 64vh, 760px); border-radius: .65rem; background: #e6edf1; }
 .replay-map.is-drawing { cursor: crosshair; }
 .replay-hint, .replay-status { margin: .45rem 0; min-height: 1.25em; }
 .replay-time { margin: .7rem .1rem .2rem; }
@@ -20,3 +20,7 @@
 .replay-ticks { display: flex; justify-content: space-between; font-size: .74rem; font-variant-numeric: tabular-nums; }
 
 .replay-map.is-drawing { touch-action: none; }
+
+@media (max-width: 600px) {
+  .replay-map { height: clamp(340px, 56vh, 465px); }
+}

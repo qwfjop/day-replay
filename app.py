@@ -888,8 +888,12 @@ def show_map(route_days, day, stops, selection):
     st.caption("파란색은 경로와 이동 끝점, 보라색은 체류 지점, 주황색은 선택 시각의 위치입니다.")
 
 
-def render_kpis(stats):
-    c1, c2, c3, c4 = st.columns(4)
+def render_kpis(stats, *, compact=False):
+    if compact:
+        c1, c2 = st.columns(2)
+        c3, c4 = st.columns(2)
+    else:
+        c1, c2, c3, c4 = st.columns(4)
     with c1:
         with st.container(border=True):
             st.metric("이동 거리", f"{stats.distance_km:.2f} km")
@@ -915,7 +919,7 @@ def render_kpis(stats):
             )
 
 
-def render_analysis_controls(show_day_picker=True):
+def render_analysis_controls(show_day_picker=True, *, stacked=False):
     ensure_data_loaded()
     segments = st.session_state["active_segments"]
     errors = st.session_state["active_errors"]
@@ -933,7 +937,10 @@ def render_analysis_controls(show_day_picker=True):
 
     with st.container(border=True):
         if show_day_picker:
-            date_col, stop_col = st.columns(2)
+            if stacked:
+                date_col = stop_col = st.container()
+            else:
+                date_col, stop_col = st.columns(2)
             with date_col:
                 requested_day = st.session_state.pop("area_requested_day", st.session_state.get("selected_day"))
                 if requested_day in dates:
@@ -1483,28 +1490,28 @@ def _render_live_timeline(day, day_segments, stats, job, disabled_msg):
 
 def page_map_timeline():
     st.title("🗺️ 지도와 타임라인")
-    route_days, _, day, params = render_analysis_controls(show_day_picker=True)
-    if route_days is None:
-        return
-    stop_min_minutes = params
-    day_segments = route_days.get(day, [])
-    stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
-
-    render_kpis(stats)
-    job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, priority_day=day)
-
-    if "clear_timeline_selection" in st.session_state:
-        cleared_day = st.session_state.pop("clear_timeline_selection")
-        st.session_state[timeline_selection_key(cleared_day)] = None
-
     timeline_col, map_col = st.columns([2, 3], gap="large")
     with timeline_col:
+        route_days, _, day, stop_min_minutes = render_analysis_controls(stacked=True)
+        if route_days is None:
+            return
+        day_segments = route_days.get(day, [])
+        stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
+
+        render_kpis(stats, compact=True)
+        job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, priority_day=day)
+
+        if "clear_timeline_selection" in st.session_state:
+            cleared_day = st.session_state.pop("clear_timeline_selection")
+            st.session_state[timeline_selection_key(cleared_day)] = None
+
         if job is not None and not job.done:
             _render_live_timeline(day, day_segments, stats, job, disabled_msg)
         else:
             _render_timeline_body(day, day_segments, stats, job, disabled_msg)
+
     with map_col:
-        st.subheader("지도")
+        st.header("지도")
         show_map(route_days, day, stats.stops, st.session_state.get(timeline_selection_key(day)))
 
 
