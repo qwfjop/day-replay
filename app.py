@@ -985,28 +985,9 @@ def render_kpis(stats, *, compact=False):
             )
 
 
-def record_calendar_component():
-    assets = Path(__file__).with_name("replay_map")
-    return st.components.v2.component(
-        "day_replay_calendar",
-        html=(
-            '<label class="record-calendar">날짜 선택'
-            '<input type="text" aria-label="날짜 선택" autocomplete="off">'
-            '</label>'
-        ),
-        css=(assets / "flatpickr.min.css").read_text(encoding="utf-8") + """
-            .record-calendar { display: block; font-size: .875rem; }
-            .record-calendar .flatpickr-wrapper { display: block; margin-top: .35rem; }
-            .record-calendar input {
-                box-sizing: border-box; width: 100%; cursor: pointer; padding: .55rem .75rem;
-                color: var(--st-text-color, #243244);
-                background: var(--st-secondary-background-color, #f0f2f6);
-                border: 1px solid var(--st-border-color, #cbd2d9); border-radius: .5rem;
-                font: inherit; font-size: 1rem;
-            }
-        """,
-        js=(assets / "flatpickr.min.js").read_text(encoding="utf-8") + "\n" + (assets / "calendar.js").read_text(encoding="utf-8"),
-    )
+def clear_date_selection():
+    for key in ("calendar_day", "calendar_year", "calendar_month", "calendar_date"):
+        st.session_state.pop(key, None)
 
 
 def render_record_calendar(dates):
@@ -1016,29 +997,63 @@ def render_record_calendar(dates):
         st.caption("날짜 미상 · 시각 정보가 있는 기록이 없습니다.")
         return None
 
-    day = st.session_state.get("calendar_day")
     if requested in available:
         day = requested
         st.session_state["show_undated"] = False
-    elif day not in available:
+        st.session_state["calendar_year"] = day.year
+        st.session_state["calendar_month"] = day.month
+        st.session_state["calendar_date"] = day
+    else:
+        day = st.session_state.get("calendar_day")
+    if day not in available:
         day = available[-1]
     st.session_state["calendar_day"] = day
 
-    allowed = {value.isoformat(): value for value in available}
-    result = record_calendar_component()(
-        key="record_calendar",
-        data={"selected": day.isoformat(), "dates": list(allowed)},
-        on_select_change=lambda: None,
-    )
-    value = result.get("select")
-    selected = allowed.get(value) if isinstance(value, str) else None
-    if selected is not None and selected != day:
-        st.session_state["calendar_day"] = selected
-        st.session_state["show_undated"] = False
-        st.rerun()
+    years = sorted({value.year for value in available})
+    year = st.session_state.get("calendar_year", day.year)
+    if year not in years:
+        year = day.year
+    st.session_state["calendar_year"] = year
+
+    year_col, month_col, day_col = st.columns(3)
+    with year_col:
+        year = st.selectbox(
+            "연도",
+            years,
+            format_func=lambda value: f"{value}년",
+            key="calendar_year",
+        )
+
+    months = sorted({value.month for value in available if value.year == year})
+    month = st.session_state.get("calendar_month", day.month if day.year == year else months[-1])
+    if month not in months:
+        month = day.month if day.year == year and day.month in months else months[-1]
+    st.session_state["calendar_month"] = month
+    with month_col:
+        month = st.selectbox(
+            "월",
+            months,
+            format_func=lambda value: f"{value}월",
+            key="calendar_month",
+        )
+
+    month_dates = [value for value in available if value.year == year and value.month == month]
+    selected = st.session_state.get("calendar_date", day)
+    if selected not in month_dates:
+        selected = day if day in month_dates else month_dates[-1]
+    st.session_state["calendar_date"] = selected
+    with day_col:
+        selected = st.selectbox(
+            "일",
+            month_dates,
+            format_func=lambda value: f"{value.day}일",
+            key="calendar_date",
+        )
+
+    st.session_state["calendar_day"] = selected
     if None in dates and st.checkbox("날짜 미상 기록 보기", key="show_undated"):
         return None
-    return day
+    return selected
 
 
 def render_analysis_controls(show_day_picker=True, *, stacked=False):
@@ -1103,7 +1118,7 @@ def page_home():
                 st.session_state["active_source"] = "sample"
                 st.session_state["active_segments"] = segments
                 st.session_state["active_errors"] = errors
-                st.session_state.pop("calendar_day", None)
+                clear_date_selection()
                 st.session_state.pop("upload_signature", None)
             st.caption(
                 "서울대 관정관, 성균관 명륜당, 광화문광장, 어린이대공원, IFC몰, 국회의사당, 대전 성심당을 "
@@ -1124,14 +1139,14 @@ def page_home():
                     st.session_state["active_source"] = "upload"
                     st.session_state["active_segments"] = segments
                     st.session_state["active_errors"] = errors
-                    st.session_state.pop("calendar_day", None)
+                    clear_date_selection()
             if st.button("샘플 기록으로 돌아가기"):
                 segments, errors = load_day(sample_uploads())
                 st.session_state["active_source"] = "sample"
                 st.session_state["active_segments"] = segments
                 st.session_state["active_errors"] = errors
                 st.session_state.pop("upload_signature", None)
-                st.session_state.pop("calendar_day", None)
+                clear_date_selection()
                 st.rerun()
 
         segs = st.session_state["active_segments"]
