@@ -27,7 +27,7 @@ from defusedxml.common import DefusedXmlException
 import pandas as pd
 import streamlit as st
 
-from commons_photo import find_commons_photo
+from sklearn.cluster import DBSCAN
 from transport_model import load_metrics, predict_windows
 
 
@@ -1585,8 +1585,11 @@ def osm_place_url(coordinate):
     return f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=18/{lat:.6f}/{lon:.6f}"
 
 
+PLACE_CLUSTER_RADIUS_M = 100
+
+
 def aggregate_place_visits(route_days, stop_min_minutes, place_map):
-    grouped: dict[str, dict] = {}
+    visits_to_group = []
     unresolved_count = 0
     reported_visits = set()
     for d, day_segs in route_days.items():
@@ -1601,18 +1604,41 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
             if not name:
                 unresolved_count += int(not already_counted)
                 continue
-            entry = grouped.setdefault(
-                name,
-                {"장소명": name, "방문 횟수": 0, "총 체류 초": 0.0, "방문 날짜": set(), "좌표 목록": []},
-            )
-            entry["방문 횟수"] += int(not already_counted)
-            entry["총 체류 초"] += stop.duration_seconds
-            entry["좌표 목록"].append(stop.coordinate)
-            if d is not None:
-                entry["방문 날짜"].add(d)
+            visits_to_group.append((d, stop, name, already_counted))
+
+    if not visits_to_group:
+        return [], unresolved_count
+
+    coordinates = sorted({coord_key(stop.coordinate) for _, stop, _, _ in visits_to_group})
+    radians = [(math.radians(lat), math.radians(lon)) for lat, lon in coordinates]
+    labels = DBSCAN(
+        eps=PLACE_CLUSTER_RADIUS_M / EARTH_RADIUS_M,
+        min_samples=2,
+        metric="haversine",
+        algorithm="ball_tree",
+    ).fit_predict(radians)
+    cluster_keys = {
+        coordinate: (int(label) if label >= 0 else coordinate)
+        for coordinate, label in zip(coordinates, labels)
+    }
+    grouped = {}
+    for d, stop, name, already_counted in visits_to_group:
+        entry = grouped.setdefault(
+            cluster_keys[coord_key(stop.coordinate)],
+            {"이름별 방문": {}, "방문 횟수": 0, "총 체류 초": 0.0, "방문 날짜": set(), "좌표 목록": []},
+        )
+        name_counts = entry["이름별 방문"]
+        name_counts[name] = name_counts.get(name, 0) + int(not already_counted)
+        entry["방문 횟수"] += int(not already_counted)
+        entry["총 체류 초"] += stop.duration_seconds
+        entry["좌표 목록"].append(stop.coordinate)
+        if d is not None:
+            entry["방문 날짜"].add(d)
 
     rows = []
     for entry in grouped.values():
+        name_counts = entry["이름별 방문"]
+        representative_name = min(name_counts, key=lambda name: (-name_counts[name], name))
         total_min = round(entry["총 체류 초"] / 60.0, 1)
         visits = entry["방문 횟수"]
         days_set = entry["방문 날짜"]
@@ -1623,7 +1649,7 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
         )
         rows.append(
             {
-                "장소명": entry["장소명"],
+                "장소명": representative_name,
                 "방문 횟수": visits,
                 "총 체류 시간 (분)": total_min,
                 "평균 체류 (분)": round(total_min / visits, 1),
@@ -1633,27 +1659,17 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map):
             }
         )
     rows.sort(key=lambda row: (-row["방문 횟수"], -row["총 체류 시간 (분)"], row["장소명"]))
+    name_totals = {}
+    for row in rows:
+        name = row["장소명"]
+        name_totals[name] = name_totals.get(name, 0) + 1
+    name_order = {}
+    for row in rows:
+        name = row["장소명"]
+        if name_totals[name] > 1:
+            name_order[name] = name_order.get(name, 0) + 1
+            row["장소명"] = f"{name} ({name_order[name]})"
     return rows, unresolved_count
-
-
-def render_commons_photo(place):
-    if not (place.commons_title or place.wikidata_id):
-        st.caption("이 장소에 연결된 Commons 사진 정보가 없습니다.")
-        return
-    try:
-        with st.spinner("장소 사진을 찾는 중…"):
-            photo = find_commons_photo(place.commons_title, place.wikidata_id)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, HTTPException):
-        st.caption("Commons 사진을 지금 불러올 수 없습니다.")
-        return
-    if photo is None:
-        st.caption("이 장소에서 출처와 사용 조건을 확인할 수 있는 Commons 사진을 찾지 못했습니다.")
-        return
-
-    st.image(photo.image_url, caption=photo.title, width=480)
-    st.text(f"사진 저작자 · {photo.credit}")
-    license_label = f"[{photo.license_name}]({photo.license_url})" if photo.license_url else photo.license_name
-    st.caption(f"[Wikimedia Commons 원본]({photo.source_url}) · {license_label}")
 
 
 def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
@@ -1730,7 +1746,6 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
                 place = results[key]
                 if place:
                     st.text(place.name)
-                    render_commons_photo(place)
                 else:
                     st.caption("이 좌표에서 건물명이나 주소를 찾지 못했습니다.")
             elif job is not None and not done:
