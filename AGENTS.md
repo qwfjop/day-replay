@@ -503,3 +503,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 사용자가 모델 가중치를 넣고 GitHub `qwfjop` 계정으로 올리기로 정했다.
 - `.gitignore`에서 `models/geolife_transport_xgb.json`을 빼고 커밋했다(17MB, GitHub 100MB 제한 이하).
 - 이 Mac의 GitHub CLI에는 `ryujonghyeok` 계정만 로그인되어 있어 `qwfjop` 로그인이 필요하다. 저장소 생성·푸시와 Streamlit 배포는 아직 하지 않았다.
+
+### REQ-2026-12-12-069 — qwfjop 공개 저장소에 올리기
+
+- REQ-2026-12-12-068의 후속 요청으로 사용자가 `qwfjop` 로그인을 마치고 공개 저장소를 선택했다.
+- 추적 파일에서 토큰·키 패턴과 원본 위치 기록이 없음을 확인한 뒤 [qwfjop/day-replay](https://github.com/qwfjop/day-replay)를 공개로 만들고 `main`을 푸시했다. 원격 `main`은 `269c513`이다.
+- 남은 일: Streamlit Community Cloud에서 이 저장소의 `app.py`를 연결해 배포하고, 배포 URL에서 로컬과 같은지 확인한다.
