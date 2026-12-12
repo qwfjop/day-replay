@@ -37,7 +37,7 @@
 
 날짜 선택은 Streamlit 기본 선택 상자 세 개(연도·월·일)를 사용한다. 선택한 연도에 기록이 있는 월과 선택한 월에 기록이 있는 날짜만 표시한다. 분석 화면 간 날짜 선택을 유지하고, 영역 검색 결과에서 선택한 날짜로 이동한다. 타임라인 경로 구간은 구글 기록의 이동수단 또는 GPX 속도 기반 추정치를 아이콘과 텍스트로 표시한다. 이동 시간의 70%를 차지하는 유형이 없으면 혼합 이동, 판정할 기록이 없으면 미상으로 표시한다.
 
-GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_colab.ipynb`를 추가했다. Colab T4에서 공식 GeoLife 데이터를 내려받아 사용자 단위로 평가하고 XGBoost JSON 가중치·메타데이터를 만들도록 구성했으며, 아직 노트북 실행·모델 학습·앱 통합은 하지 않았다. GeoLife 재배포 조건을 확인하기 전에는 모델 가중치를 공개 배포물에 넣지 않는다. 2026년 12월 12일 Colab 결과(사용자 단위 평가 정확도 60.4%, macro F1 0.44)를 `models/`에 넣고 `transport_model.py`로 앱에 연결했다(REQ-2026-12-12-066). 가중치 JSON은 `.gitignore`로 Git에서 제외했다. 이 Mac에서 xgboost를 쓰려면 `brew install libomp`가 필요하다.
+GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_colab.ipynb`를 추가했다. Colab T4에서 공식 GeoLife 데이터를 내려받아 사용자 단위로 평가하고 XGBoost JSON 가중치·메타데이터를 만들도록 구성했으며, 아직 노트북 실행·모델 학습·앱 통합은 하지 않았다. GeoLife 재배포 조건을 확인하기 전에는 모델 가중치를 공개 배포물에 넣지 않는다. 2026년 12월 12일 Colab 결과(사용자 단위 평가 정확도 60.4%, macro F1 0.44)를 `models/`에 넣고 `transport_model.py`로 앱에 연결했다(REQ-2026-12-12-066). 가중치 JSON은 REQ-2026-12-12-068에서 사용자 결정으로 Git과 배포에 포함했다. 이 Mac에서 xgboost를 쓰려면 `brew install libomp`가 필요하다.
 
 ## 요청 이력
 
@@ -497,3 +497,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 확인 결과 Git 원격 저장소와 배포 URL이 아직 없어 배포 버전은 없다. 로컬과 배포 코드는 같은 `app.py`지만 동작 차이가 두 가지 있었다. (1) `.nominatim/` 폴더가 있으면 로컬 Nominatim을 자동으로 써서 업로드 기록 장소명이 로컬에서만 나왔다. (2) 모델 가중치가 `.gitignore`에 있어 배포에서는 AI 예측이 빠진다.
 - (1)은 `local_nominatim_endpoint`가 `NOMINATIM_LOCAL_REVERSE_URL` 환경 변수만 보도록 바꿔 기본 실행이 배포와 같게 했다. `.nominatim/start-day-replay.sh`는 이 변수를 직접 설정하므로 그대로 동작한다. Streamlit Community Cloud(Linux)에서 xgboost가 쓰는 OpenMP를 위해 `packages.txt`에 `libgomp1`을 넣었다.
 - (2)는 GeoLife 재배포 조건과 관련된 사용자 결정으로 남겼다. pyflakes와 `test_timeline` 16개 통과. GitHub CLI는 `ryujonghyeok` 계정으로 로그인되어 있다.
+
+### REQ-2026-12-12-068 — 모델 포함과 qwfjop 계정 배포
+
+- 사용자가 모델 가중치를 넣고 GitHub `qwfjop` 계정으로 올리기로 정했다.
+- `.gitignore`에서 `models/geolife_transport_xgb.json`을 빼고 커밋했다(17MB, GitHub 100MB 제한 이하).
+- 이 Mac의 GitHub CLI에는 `ryujonghyeok` 계정만 로그인되어 있어 `qwfjop` 로그인이 필요하다. 저장소 생성·푸시와 Streamlit 배포는 아직 하지 않았다.

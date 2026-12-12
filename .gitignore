@@ -7,4 +7,3 @@ __pycache__/
 *.gpx
 Timeline.json
 location-history.json
-models/geolife_transport_xgb.json
