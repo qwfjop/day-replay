@@ -467,5 +467,5 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 
 - 사용자는 GeoLife를 가져와 Google Colab T4에서 학습하고 이동수단 분류 가중치를 얻을 수 있는 파일을 요청했다.
 - `train_geolife_transport_model_colab.ipynb`를 추가했다. Microsoft 공식 GeoLife 1.3 다운로드, PLT/labels.txt 파싱, 1분 구간 속도·정지·가속도·방향·직진도 특징 생성, 사용자 단위 학습/평가 분리, CUDA XGBoost 학습, 성능 요약과 JSON 가중치/메타데이터 ZIP 다운로드를 구성했다. 이 모델은 현재 Streamlit 앱에 연결하지 않았다.
-- 커밋 `1c1d695`에 노트북과 기록을 저장했다. 노트북 JSON과 Python 코드 셀 구문을 검사하고 `git diff --check`를 확인했다. 실제 GeoLife 다운로드, Colab T4 실행, 학습 성능 및 가중치는 이 Mac에서 확인하지 않았다. 다음 단계는 사용자가 Colab에서 실행한 뒤 결과 가중치와 지표를 확인하는 것이다.
+- 커밋 `f78edce`에 노트북과 기록을 저장했다. 노트북 JSON과 Python 코드 셀 구문을 검사하고 `git diff --check`를 확인했다. 실제 GeoLife 다운로드, Colab T4 실행, 학습 성능 및 가중치는 이 Mac에서 확인하지 않았다. 다음 단계는 사용자가 Colab에서 실행한 뒤 결과 가중치와 지표를 확인하는 것이다.
 - GeoLife 공식 안내의 비상업 이용 및 파생물 재배포 제한을 노트북에 기록했다. 가중치의 재배포 가능 여부는 확정하지 않았으므로 공개 앱·제출 ZIP에 넣기 전 조건 확인이 필요하다.
