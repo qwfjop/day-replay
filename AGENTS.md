@@ -763,3 +763,6 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 홈 화면에 Google 지도 타임라인 5단계 내보내기 가이드 이미지(`assets/google_timeline_export.jpg`)와 OwnTracks 등 서드파티 GPX 앱 지원 안내를 추가하고, 샘플을 3개월 기록 1종으로 단일화하며 `Finn`, `ODbL`, `합성 경로와 역 위치`, `기록 품질`, `하루 평균 기록 범위`, `가장 가까운 위치` 문구를 제거했다.
 - 장소명 조회를 카카오맵 로컬 API로 고정해 Nominatim UI를 제거했고, 지도·API 출처와 개인정보 안내는 별도 페이지(`ℹ️ 출처 및 안내`)로 분리했다.
 - `지도와 타임라인`에서 범주(`.replay-legend`)를 지도 위로, 검색 도구 바(`.replay-search-bar`)를 지도 아래로 옮기고 하단을 2열(`이동 흐름` | `영역 검색 결과`)로 배치했다. 23개 단위 테스트, 7개 페이지 `AppTest`, 보고서 노트북 동기화를 모두 검증했다.
+
+### REQ-2026-12-13-127 — Google 타임라인 내보내기 가이드 고해상도 이미지 교체
+- 새로 업로드한 5단계 고해상도 스크린샷을 1→5 순서로 가로 병합(`2408×1024`)해 `assets/google_timeline_export.jpg` 및 `resources.py`에 교체 반영하고, 보고서 노트북(`Day_Replay_보고서_초안.ipynb`, `유종혁_202691750_Day_Replay.ipynb`)의 `resources.py` 셀도 동기화했다.
