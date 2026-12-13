@@ -2682,38 +2682,71 @@ def render_motion(stats):
         )
 
 
-def visit_history(visits, cluster):
-    # A reported overnight stay can be split into daily pieces.
-    periods = {}
-    for records in visits.values():
-        for stop, group in records:
-            if group != cluster:
-                continue
-            key = (stop.visit_start, stop.coordinate) if stop.visit_start is not None else len(periods)
-            first, last, seconds = periods.get(key, (stop.start, stop.end, 0))
-            periods[key] = min(first, stop.start), max(last, stop.end), seconds + stop.duration_seconds
-    return sorted(periods.values(), reverse=True)
+def group_place_visits(visits, route_days, radius):
+    sessions = defaultdict(list)
+    for day, records in sorted(visits.items()):
+        points = sorted(
+            (point for segment in route_days.get(day, ()) for point in segment
+             if point.kind == "path" and point.timestamp is not None),
+            key=lambda point: point.timestamp,
+        )
+        times = [point.timestamp for point in points]
+        by_place = defaultdict(list)
+        for stop, group in sorted(records, key=lambda record: record[0].start):
+            by_place[group].append(stop)
+        for group, stops in by_place.items():
+            anchors = {stop.coordinate for stop in stops}
+            previous = None
+            for stop in stops:
+                merge = False
+                if previous is not None:
+                    gap = (stop.start - previous.end).total_seconds()
+                    start = bisect_right(times, previous.end)
+                    end = bisect_left(times, stop.start)
+                    between = [previous.end, *times[start:end], stop.start]
+                    continuous = all((b - a).total_seconds() <= MAX_GAP
+                                     for a, b in zip(between, between[1:]))
+                    other_stop = any(
+                        key != group and previous.end <= other.start < stop.start
+                        for other, key in records
+                    )
+                    outside = 0
+                    for point in points[start:end]:
+                        if all(haversine_meters(point.coordinate, xy) > max(100, radius) for xy in anchors):
+                            outside += 1
+                            if outside == 2:
+                                break
+                        else:
+                            outside = 0
+                    merge = 0 <= gap <= 1800 and continuous and not other_stop and outside < 2
+                if merge:
+                    sessions[group][-1].append(stop)
+                else:
+                    sessions[group].append([stop])
+                previous = stop
+    return sessions
 
 
-def show_history(visits, cluster, name):
-    periods = visit_history(visits, cluster)
-    if not periods:
-        st.info("이 구역에 배정된 방문 기록이 없어요.")
-        return
-    with st.container(border=True):
-        st.write(f"**{name}**")
-        st.caption(f"방문 {len(periods)}회 · 총 {duration_text(sum(t for _, _, t in periods) / 60)} · 최근 방문순")
-        records = []
-        for start, end, seconds in periods:
-            weekday = "월화수목금토일"[start.weekday()]
-            records.append({
-                "방문일": f"{start:%Y.%m.%d} ({weekday})",
-                "도착": start.strftime("%H:%M"),
-                "출발": end.strftime("%H:%M" if start.date() == end.date() else "%m.%d %H:%M"),
-                "체류": duration_text(seconds / 60),
-            })
-        st.dataframe(pd.DataFrame(records), hide_index=True, width="stretch",
-                     height=min(280, 38 + 35 * len(records)))
+def visit_counts(sessions):
+    days = len({session[0].start.date() for session in sessions})
+    stops = sum(len(session) for session in sessions)
+    return f"방문 {days}일 · {len(sessions)}회 · 체류 지점 {stops}개"
+
+
+def show_history(sessions, name):
+    st.subheader(f"{name} 방문 내역")
+    st.caption(visit_counts(sessions))
+    st.caption("시각은 GPS 기록 기준이에요. 방문 시간에는 같은 장소 안에서 이동한 시간도 포함돼요.")
+    for session in reversed(sessions):
+        start, end = session[0].start, max(stop.end for stop in session)
+        duration = duration_text((end - start).total_seconds() / 60)
+        with st.expander(f"{start:%Y.%m.%d} · {start:%H:%M}–{end:%H:%M} · {duration} · 체류 {len(session)}개"):
+            st.dataframe(pd.DataFrame([
+                {"체류 시작": stop.start.strftime("%H:%M"),
+                 "체류 끝": stop.end.strftime("%H:%M"),
+                 "머문 시간": duration_text(stop.duration_seconds / 60)}
+                for stop in session
+            ]), hide_index=True, width="stretch")
 
 
 def select_map_place(key):
@@ -3120,7 +3153,6 @@ def page_visited_places(section="방문 장소와 군집 분석"):
 
     saved_radius, saved_min_points, saved_method = _get_cluster_settings()
     left_col, right_col = st.columns([1.0, 1.35], gap="medium")
-    history_slot = left_col.empty()
     with left_col:
         with st.container(border=True):
             stop_min_minutes = st.slider(
@@ -3225,10 +3257,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
 
         st.subheader("묶인 장소별 방문 기록")
         st.caption("목록이나 지도에서 색이 있는 점 또는 구역을 누르면 방문 날짜와 시간이 나와요.")
-        if selected_cluster is not None:
-            selected = next(row for row in clusters if row["_key"] == selected_cluster)
-            with history_slot.container():
-                show_history(visits, selected_cluster, selected["장소명"])
+        sessions = group_place_visits(visits, route_days, radius)
         if not clusters:
             st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
         else:
@@ -3242,11 +3271,11 @@ def page_visited_places(section="방문 장소와 군집 분석"):
                         lines.append(f"{label} · {regions}")
                     if tech:
                         lines.append(
-                            f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
+                            f"{visit_counts(sessions[row['_key']])} · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
                             f"고유 표본 {row['체류 좌표 수']}개"
                         )
                     else:
-                        lines.append(f"방문 {row['방문 횟수']}회 · 총 머문 시간 {row['총 체류 시간 (분)']:g}분")
+                        lines.append(f"{visit_counts(sessions[row['_key']])} · 총 머문 시간 {row['총 체류 시간 (분)']:g}분")
                     if st.button(
                         "  \n".join(lines),
                         key=f"cluster-card-{row['_key']}",
@@ -3294,7 +3323,21 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             else "색 테두리는 같은 장소로 묶인 구역을 보여줘요."
         )
 
-    _render_visited_places_summary(rows, unresolved_count)
+        if selected_cluster is not None:
+            selected = next(row for row in clusters if row["_key"] == selected_cluster)
+            show_history(sessions[selected_cluster], selected["장소명"])
+
+    summary_rows = []
+    for row in rows:
+        history = sessions[row["_key"]]
+        summary_rows.append({
+            **row,
+            "방문 횟수": len(history),
+            "방문 일수": len({period[0].start.date() for period in history}),
+            "체류 지점 수": sum(map(len, history)),
+        })
+    summary_rows.sort(key=lambda row: row["방문 횟수"], reverse=True)
+    _render_visited_places_summary(summary_rows, unresolved_count)
 
 
 def show_bar_chart(data, category, value, height):
