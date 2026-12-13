@@ -143,7 +143,44 @@ function mount(root, setTrigger) {
     }
   }
 
-  function setSecond(sec, follow, matchingPoint = null) {
+  function findItemAtSecond(second) {
+    const items = data?.timelineItems;
+    if (!Array.isArray(items) || !items.length) return null;
+    let best = null;
+    let bestSpan = Infinity;
+    for (const item of items) {
+      if (typeof item.second !== "number" || typeof item.endSecond !== "number") continue;
+      if (item.second <= second && second <= item.endSecond) {
+        const span = item.endSecond - item.second;
+        if (span < bestSpan) {
+          best = item;
+          bestSpan = span;
+        }
+      }
+    }
+    return best;
+  }
+
+  function syncTimelineToSecond(second, scroll = true) {
+    const active = findItemAtSecond(second);
+    let activeBtn = null;
+    for (const btn of listEl.querySelectorAll(".gtl-item")) {
+      const match = Boolean(active && btn.dataset.id === active.id);
+      btn.classList.toggle("is-active-time", match);
+      if (match) activeBtn = btn;
+    }
+    if (scroll && activeBtn) {
+      const thumbRect = thumb.getBoundingClientRect();
+      const listRect = listEl.getBoundingClientRect();
+      if (listRect.height > 0 && thumbRect.height > 0) {
+        const thumbCenterInList = (thumbRect.top + thumbRect.height / 2) - listRect.top;
+        const itemCenter = activeBtn.offsetTop + activeBtn.offsetHeight / 2;
+        listEl.scrollTop = Math.max(0, itemCenter - thumbCenterInList);
+      }
+    }
+  }
+
+  function setSecond(sec, follow, matchingPoint = null, scrollList = true) {
     const clamped = Math.max(0, Math.min(86400, Math.round(sec || 0)));
     currentSecond = clamped;
     thumb.style.top = `${(clamped / 86400) * 100}%`;
@@ -151,6 +188,7 @@ function mount(root, setTrigger) {
     vtrack.setAttribute("aria-valuenow", String(clamped));
     vtrack.setAttribute("aria-valuetext", clock(clamped));
     position(follow, matchingPoint);
+    syncTimelineToSecond(clamped, scrollList);
   }
 
   function secondFromClientY(clientY) {
@@ -415,8 +453,14 @@ function mount(root, setTrigger) {
         setMode(null);
         drawShape();
       }
-      if (!old || old.dayKey !== data.dayKey) drawDay();
+      const isNewDay = !old || old.dayKey !== data.dayKey;
       renderTimeline(data.timelineItems ?? []);
+      if (isNewDay) {
+        drawDay();
+        requestAnimationFrame(() => syncTimelineToSecond(currentSecond, true));
+      } else {
+        syncTimelineToSecond(currentSecond, false);
+      }
       if (!old || old.focusKey !== data.focusKey || old.dayKey !== data.dayKey) {
         matches.clear();
         updateSelection(data.focus);

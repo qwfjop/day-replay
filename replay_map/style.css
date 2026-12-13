@@ -103,6 +103,7 @@
   border-radius: 10px;
   color: #202124;
   box-sizing: border-box;
+  padding-block: 220px;
 }
 .gtl-empty {
   padding: 16px;
@@ -125,7 +126,14 @@
 }
 .gtl-item:last-child { border-bottom: none; }
 .gtl-item:hover { background: #f8f9fa; }
-.gtl-item.is-selected { background: #e8f0fe; }
+.gtl-item.is-active-time {
+  background: #e6f4f1;
+  box-shadow: inset 3px 0 0 #087e70;
+}
+.gtl-item.is-selected {
+  background: #e8f0fe;
+  box-shadow: inset 3px 0 0 #1a73e8;
+}
 .gtl-rail {
   display: flex;
   align-items: center;
