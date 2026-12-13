@@ -2977,24 +2977,17 @@ def page_map_timeline():
     dated = sorted(d for d in dates if d is not None)
 
     with st.container(border=True):
-        top_title, top_cal, top_latest, top_cfg = st.columns([1.4, 3.8, 0.9, 0.6], vertical_alignment="center")
+        top_title, top_cal, top_stop = st.columns([1.2, 3.3, 2.2], vertical_alignment="center")
         with top_title:
             st.markdown("#### 🗺️ 타임라인")
         with top_cal:
             day = render_record_calendar(dates)
-        with top_latest:
-            if dated and st.button("최신일", width="stretch"):
-                st.session_state["area_requested_day"] = dated[-1]
-                st.rerun()
-        with top_cfg:
-            with st.popover("⚙️"):
-                stop_min_minutes = st.slider(
-                    "최소 체류 시간 (분)", 5, 30, int(max(5, min(30, st.session_state["stop_min_minutes"]))), 1,
-                    help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
-                )
-                st.session_state["stop_min_minutes"] = stop_min_minutes
-
-        stop_min_minutes = st.session_state["stop_min_minutes"]
+        with top_stop:
+            stop_min_minutes = st.slider(
+                "최소 체류 시간 (분)", 5, 30, int(max(5, min(30, st.session_state["stop_min_minutes"]))), 1,
+                help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
+            )
+            st.session_state["stop_min_minutes"] = stop_min_minutes
 
         if day is not None:
             cache_key = (dataset_key(), day.year, day.month)
