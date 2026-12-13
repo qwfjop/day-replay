@@ -761,7 +761,7 @@ def show_trips(trips):
         if len(reliable) > 1:
             fastest = reliable.loc[reliable["평균(분)"].idxmin()]
             st.write(
-                f"평균적으로 제일 빨리 가는 경로는 **{fastest['경로']}({fastest['평균(분)']:.1f}분)**이에요."
+                f"평균적으로 제일 빨리 가는 경로는 {fastest['경로']}({fastest['평균(분)']:.1f}분)이에요."
             )
         selected = st.session_state.get(selection_key, "전체")
         if selected not in {"전체", *stats["경로"]}:
