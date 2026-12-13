@@ -257,15 +257,15 @@ def compare_alternative(frame, reliable):
         delta = sample[col] - sample["대체"]
         days = (max(frame["날짜"]) - min(frame["날짜"])).days + 1
         total = delta.sum()
-        direction = "절약" if total >= 0 else "추가"
+        suffix = "더 아껴요" if total >= 0 else "더 걸려요"
         per_trip = abs(total) / len(sample)
         if days >= 28:
             m1, m2, m3 = st.columns(3)
-            m1.metric(f"1회당 평균 {direction} 시간", f"{per_trip:.1f}분")
-            m2.metric("30일 환산", f"{duration_text(abs(total) * 30 / days)} {direction}")
-            m3.metric("1년 환산", f"{duration_text(abs(total) * 365 / days)} {direction}")
+            m1.metric("1회당 평균", f"{per_trip:.1f}분 {suffix}")
+            m2.metric("30일 환산", f"{duration_text(abs(total) * 30 / days)} {suffix}")
+            m3.metric("1년 환산", f"{duration_text(abs(total) * 365 / days)} {suffix}")
         else:
-            st.metric(f"1회당 평균 {direction} 시간", f"{per_trip:.1f}분")
+            st.metric("1회당 평균", f"{per_trip:.1f}분 {suffix}")
         st.caption(
             f"{min(frame['날짜'])} ~ {max(frame['날짜'])} · 기존 {len(first)}회 중 {len(sample)}회 비교"
         )
@@ -280,8 +280,8 @@ def _time_features(hour_float, is_weekend):
 # 시간대랑 주말 여부 넣어서 Ridge 회귀로 추천 출발 시각 계산
 def departure_plan(frame, minutes):
     st.subheader("도착 목표")
-    if len(frame) < 10:
-        st.caption("선택한 경로에 이동 기록이 10개 이상이면 출발 시각을 계산해요.")
+    if len(frame) < 5:
+        st.caption("선택한 경로에 이동 기록이 5개 이상이면 출발 시각을 계산해요.")
         return
     from sklearn.linear_model import Ridge
 
@@ -512,7 +512,7 @@ def rainfall(lat,lon,start,end):
 
 # Open-Meteo API로 비 온 날이랑 안 온 날 이동 시간 비교
 def weather_panel(frame, fallback_frame=None):
-    with st.expander("비가 온 날은 더 오래 걸렸을까?"):
+    with st.expander("비가 온 날은 더 오래 걸렸을까요?"):
         st.caption("출발 지역의 일 강수량 기준 · [Open-Meteo](https://open-meteo.com/) · CC BY 4.0")
         if not st.checkbox("위치 정보와 기간을 Open-Meteo로 보내 조회할래요",key="weather-"+dataset_key()):
             return
