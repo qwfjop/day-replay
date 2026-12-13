@@ -522,7 +522,7 @@ def show_trips(trips):
         targets = frame["도착지"].value_counts().index.tolist()
         target = right.selectbox("도착지", targets, index=targets.index(finish) if origin == start else 0)
         frame = frame[frame["도착지"] == target].reset_index(drop=True)
-        threshold = st.slider("같은 경로로 묶을 거리 (m)",100,1500,500,50,help="값이 작을수록 작은 우회도 다른 경로로 구분해요.")
+        threshold = 500
         frame["경로"] = route_labels(frame["path"].tolist(),threshold)
         pair_frame = frame
         stats = route_stats(frame)
