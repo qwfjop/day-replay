@@ -2381,7 +2381,7 @@ def page_home():
     )
 
     if "credits_page" in st.session_state:
-        st.page_link(st.session_state["credits_page"], label="ℹ️ 분석 기준 · 데이터 출처 · 개인정보 처리 안내 보기")
+        st.page_link(st.session_state["credits_page"], label="분석 기준 · 데이터 출처 · 개인정보 처리 안내 보기")
 
 
 _RATE_LOCK = Lock()
