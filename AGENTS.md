@@ -977,3 +977,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: `다른 경로를 탔다면?`에서 불필요한 `한 번당 차이의 중간 50%는 ...분이에요. 양수는 절약한 시간이에요.` 문장 삭제.
   - 반영: `app.py` `compare_alternative()`에서 해당 문장 제거, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).
+
+- `REQ-2026-12-13-157` (2026-12-13 KST):
+  - 요청: `이동 경로 비교`의 상위 3개 경로 색상을 첨부한 신호등 색상(빨·초·노)으로 적용.
+  - 반영: `app.py` `ROUTE_PALETTE` 앞 3색을 첨부 이미지에서 추출한 정확한 RGB(`#ff5c5f`, `#35c759`, `#fbc800`)로 교체(4개 이상 경로는 기존 보조 색 유지), 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).
