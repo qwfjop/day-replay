@@ -1020,3 +1020,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - **요청:** 타임라인 상단 바에서 `최신일` 버튼과 `⚙️` 설정 팝오버를 제거하고, `최소 체류 시간 (분)` 슬라이더를 상단 바에 바로 노출.
 - **변경:** `app.py`의 `page_timeline()` 상단 헤더를 3열(`top_title, top_cal, top_stop`)로 재구성하여 `최신일` 버튼과 `⚙️` 팝오버를 제거하고 `최소 체류 시간 (분)` 슬라이더를 우측 열에 직접 배치.
 - **검증:** `py_compile app.py`, `unittest -v test_timeline.py test_finn.py` 21/21 통과, 보고서 노트북 동기화 완료.
+
+### REQ-2026-12-13-165
+- **요청:** 타임라인 페이지의 `타임라인` 제목을 상단 테두리 박스 밖으로 빼고 `생활 패턴`, `방문 장소`와 동일한 큰 제목(`st.title`)으로 변경.
+- **변경:** `app.py`의 `page_timeline()`에서 `st.title("타임라인")`을 테두리 컨테이너 위에 배치하고, 박스 내부는 날짜 선택과 `최소 체류 시간 (분)` 슬라이더 2열로 정리.
+- **검증:** `py_compile app.py`, `unittest -v test_timeline.py test_finn.py` 21/21 통과, 보고서 노트북 동기화 완료.

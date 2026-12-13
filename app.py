@@ -2976,10 +2976,9 @@ def page_map_timeline():
         return
     dated = sorted(d for d in dates if d is not None)
 
+    st.title("타임라인")
     with st.container(border=True):
-        top_title, top_cal, top_stop = st.columns([1.2, 3.3, 2.2], vertical_alignment="center")
-        with top_title:
-            st.markdown("#### 🗺️ 타임라인")
+        top_cal, top_stop = st.columns([3.5, 2.2], vertical_alignment="center")
         with top_cal:
             day = render_record_calendar(dates)
         with top_stop:
