@@ -279,7 +279,7 @@ def _time_features(hour_float, is_weekend):
 
 # 시간대랑 주말 여부 넣어서 Ridge 회귀로 추천 출발 시각 계산
 def departure_plan(frame, minutes):
-    st.subheader("도착 목표")
+    st.subheader("언제 출발해야 할까요?")
     if len(frame) < 5:
         st.caption("선택한 경로에 이동 기록이 5개 이상이면 출발 시각을 계산해요.")
         return
