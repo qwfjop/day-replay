@@ -692,3 +692,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - REQ-2026-12-13-103의 후속 요청으로, `replay-time`을 세로 형태로 바꿔 `gtl-list` 왼쪽에 배치하고, `gtl-rail` 세로선과 이동 구간 아이콘(`gtl-badge`) 주변 원·테두리를 제거했다.
 - `app.py`의 `timeline_rail_component`를 2열(`.gtl-shell`: 왼쪽 56px 세로 `.vtime` + 오른쪽 `.gtl-list`)로 구성해 00:00~24:00 세로 활동 띠와 슬라이더를 두고, 드래그 시 브라우저 `window` 커스텀 이벤트(`day-replay:time`)로 OpenLayers 지도 커서를 실시간 동기화하도록 연결했다. `.gtl-rail::before`와 `.gtl-item.is-move .gtl-badge`의 원·테두리를 제거해 체류 지점 배지와 깔끔한 이동 아이콘만 남겼다.
 - `replay_map/app.js`에 `day-replay:time` 리스너를 추가하고 `replay_map/style.css`에서 지도 아래 중복 가로 슬라이더를 숨긴 뒤 두 파일을 `app.py`의 `RESOURCES`에 재압축 반영했다. `node --check`, `py_compile`, `unittest -v test_timeline.py test_finn.py`(23/23 통과), `AppTest`를 확인하고 `qwfjop/day-replay`의 `main`에 푸시한다.
+
+### REQ-2026-12-13-105 — 군집 지도 색상(군집별)·모양(핵심·경계·노이즈) 구분 적용
+
+- 사용자가 **방문 장소와 군집 분석** 지도에서 군집은 색으로 구분하고, 핵심점은 색이 채워진 원, 경계점은 테두리만 있는 원, 노이즈는 점선 원으로 표시하도록 요청했다.
+- `app.py`의 `aggregate_place_visits`에서 각 체류 지점에 `role`(`core`/`border`/`noise`)을 기록하고, `show_cluster_map`에서 10색 군집 팔레트로 다각형 테두리와 점 색상을 맞췄다. 핵심점은 채운 원(`ScatterplotLayer`, `filled=True`), 경계점은 테두리 원(`ScatterplotLayer`, `filled=False, stroked=True`), 노이즈는 SVG 점선 원(`IconLayer`, `stroke-dasharray`)으로 렌더링하고 범례를 갱신했다.
+- `computing` 환경에서 `py_compile`, `show_cluster_map` 레이어 JSON 검증, `unittest -v test_timeline.py test_finn.py`(23/23 통과)를 확인하고 `qwfjop/day-replay`의 `main`에 푸시한다.

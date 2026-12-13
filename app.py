@@ -2379,12 +2379,13 @@ def aggregate_place_visits(
         core_indices = set(clustering.core_sample_indices_)
     if cluster_points is not None:
         for index, ((lat, lon), label) in enumerate(zip(coordinates, labels)):
-            color = "#64748b"
             if index in core_indices:
-                color = "#2563eb"
+                color, role = "#2563eb", "core"
             elif label >= 0:
-                color = "#ea580c"
-            cluster_points.append({"lat": lat, "lon": lon, "color": color, "cluster": int(label)})
+                color, role = "#ea580c", "border"
+            else:
+                color, role = "#64748b", "noise"
+            cluster_points.append({"lat": lat, "lon": lon, "color": color, "cluster": int(label), "role": role})
     point_labels = dict(zip(coordinates, map(int, labels)))
 
     def assign(stop):
@@ -2755,7 +2756,11 @@ def render_motion(stats):
 
 def show_cluster_map(points):
     frame = pd.DataFrame(points)
-    palette = [(180, 120, 0), (163, 54, 139), (0, 137, 130), (89, 73, 178)]
+    palette = [
+        (37, 99, 235), (217, 119, 6), (16, 185, 129), (168, 85, 247), (225, 29, 72),
+        (14, 165, 233), (234, 88, 12), (132, 204, 22), (99, 102, 241), (20, 184, 166),
+    ]
+    noise_rgb = [100, 116, 139]
     outlines = []
     for cluster, members in frame[frame["cluster"] >= 0].groupby("cluster"):
         # 20m 여백을 두어 점이 일렬로 있는 군집도 영역으로 보이게 한다.
@@ -2769,7 +2774,13 @@ def show_cluster_map(points):
         hull = ConvexHull(padded)
         boundary = [padded[index] for index in hull.vertices]
         color = palette[int(cluster) % len(palette)]
-        outlines.append({"boundary": boundary, "fill": [*color, 45], "stroke": [*color, 220]})
+        outlines.append({"boundary": boundary, "fill": [*color, 40], "stroke": [*color, 220]})
+
+    if "role" not in frame.columns:
+        frame["role"] = frame["cluster"].map(lambda c: "core" if c >= 0 else "noise")
+    frame["rgb"] = frame["cluster"].map(
+        lambda c: list(palette[int(c) % len(palette)]) if c >= 0 else noise_rgb
+    )
 
     layers = []
     if outlines:
@@ -2777,11 +2788,39 @@ def show_cluster_map(points):
             "PolygonLayer", outlines, get_polygon="boundary", get_fill_color="fill",
             get_line_color="stroke", stroked=True, line_width_min_pixels=2,
         ))
-    frame["rgb"] = frame["color"].map(lambda color: list(bytes.fromhex(color[1:])))
-    layers.append(pdk.Layer(
-        "ScatterplotLayer", frame, get_position="[lon, lat]", get_fill_color="rgb",
-        get_radius=16, radius_min_pixels=4,
-    ))
+
+    core_df = frame[frame["role"] == "core"]
+    if not core_df.empty:
+        layers.append(pdk.Layer(
+            "ScatterplotLayer", core_df, get_position="[lon, lat]",
+            get_fill_color="rgb", filled=True, stroked=True,
+            get_line_color=[255, 255, 255], line_width_min_pixels=1,
+            get_radius=16, radius_min_pixels=5, radius_max_pixels=10,
+        ))
+
+    border_df = frame[frame["role"] == "border"]
+    if not border_df.empty:
+        layers.append(pdk.Layer(
+            "ScatterplotLayer", border_df, get_position="[lon, lat]",
+            filled=False, stroked=True, get_line_color="rgb",
+            line_width_min_pixels=2.5,
+            get_radius=16, radius_min_pixels=5, radius_max_pixels=10,
+        ))
+
+    noise_df = frame[frame["role"] == "noise"].copy()
+    if not noise_df.empty:
+        noise_svg = (
+            "data:image/svg+xml;charset=utf-8,"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>"
+            "<circle cx='16' cy='16' r='11' fill='none' stroke='%2364748b' "
+            "stroke-width='3' stroke-dasharray='3.5,3.5'/></svg>"
+        )
+        noise_df["icon_data"] = [{"url": noise_svg, "width": 32, "height": 32, "anchorY": 16}] * len(noise_df)
+        layers.append(pdk.Layer(
+            "IconLayer", noise_df, get_position="[lon, lat]",
+            get_icon="icon_data", get_size=14, size_min_pixels=11, size_max_pixels=16,
+        ))
+
     view = pdk.data_utils.compute_view(frame[["lon", "lat"]].to_numpy())
     view.zoom = min(view.zoom, 15)
     st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=360)
@@ -2829,7 +2868,11 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     st.caption(f"여러 좌표를 묶은 장소 {merged_count}곳 · 전체 {len(rows)}곳")
 
     st.subheader(f"체류 지점 지도 ({method})")
-    st.markdown("🔵 군집 · ⚪ 노이즈" if method == "HDBSCAN" else "🔵 핵심점 · 🟠 경계점 · ⚪ 노이즈")
+    st.markdown(
+        "색상: 군집 구분 · ● 군집(채운 원) · ◌ 노이즈(점선 원)"
+        if method == "HDBSCAN"
+        else "색상: 군집 구분 · ● 핵심점(채운 원) · ○ 경계점(테두리 원) · ◌ 노이즈(점선 원)"
+    )
     show_cluster_map(cluster_points)
     st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
     st.subheader("묶인 장소별 방문 기록")
