@@ -369,14 +369,29 @@ def weekly_heatmap(intervals, days, names, rows=None):
                 dur[names[key]] += (finish - start).total_seconds()
         cluster_options = [name for name, _ in dur.most_common()]
 
-    selected_places = st.multiselect(
-        "비교할 주요 장소 선택",
-        options=cluster_options,
-        default=[],
-        placeholder="비교할 주요 장소를 선택하세요",
-        key=f"pattern-places-{dataset_key()}",
-        help="원하는 개수만큼 주요 장소를 고르면, 나머지는 '기타'로 묶어 시간대별 생활 패턴을 보여줘요.",
-    )
+    saved_key = f"pattern-saved-{dataset_key()}"
+    valid_saved = [p for p in st.session_state.get(saved_key, []) if p in cluster_options]
+    opts_sig = hashlib.sha1("|".join(cluster_options).encode("utf-8")).hexdigest()[:8]
+    widget_key = f"pattern-places-{dataset_key()}-{opts_sig}"
+    if len(cluster_options) <= 12:
+        selected_places = st.pills(
+            "비교할 주요 장소 선택",
+            options=cluster_options,
+            default=valid_saved,
+            selection_mode="multi",
+            key=widget_key,
+            help="원하는 개수만큼 주요 장소를 누르면, 나머지는 '기타'로 묶어 시간대별 생활 패턴을 보여줘요.",
+        ) or []
+    else:
+        selected_places = st.multiselect(
+            "비교할 주요 장소 선택",
+            options=cluster_options,
+            default=valid_saved,
+            placeholder="비교할 주요 장소를 선택하세요",
+            key=widget_key,
+            help="원하는 개수만큼 주요 장소를 고르면, 나머지는 '기타'로 묶어 시간대별 생활 패턴을 보여줘요.",
+        )
+    st.session_state[saved_key] = list(selected_places)
     if not selected_places:
         st.info("위에서 비교할 주요 장소를 하나 이상 선택하면 요일·시간대별 생활 패턴이 나타나요.")
         return

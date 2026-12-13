@@ -995,3 +995,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: 웹사이트 상단 제목(`head title` 및 페이지 타이틀)에 있는 이모지 제거.
   - 반영: `app.py`에서 `st.title("🗺️ Day Replay")` → `st.title("Day Replay")`, `st.title("ℹ️ 출처 및 안내")` → `st.title("출처 및 안내")`, `st.set_page_config`의 `page_icon="🗺️"` 제거, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).
+
+- `REQ-2026-12-13-160` (2026-12-13 KST):
+  - 요청: `시간 분석`에서 첫 번째 주요 장소를 선택했을 때 차트가 즉시 뜨지 않는 상태 동기화 버그 수정.
+  - 반영: `app.py` `weekly_heatmap()`에서 옵션 목록 해시 기반 위젯 키 + `st.pills(..., selection_mode="multi")` 원클릭 선택(12개 초과 시 `st.multiselect`)으로 교체해 카카오 장소명 갱신·프래그먼트 전환 시에도 첫 클릭부터 즉시 차트가 그려지도록 수정, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건.
