@@ -30,9 +30,9 @@ from scipy.spatial import ConvexHull
 import streamlit as st
 
 from sklearn.cluster import DBSCAN, HDBSCAN
-from collections import defaultdict
+from collections import Counter, defaultdict
 from sample_month import month
-from mobility import MAX_GAP, summarize, show_trips, show_budget
+from mobility import show_overview, MAX_GAP, summarize, show_trips, show_budget
 from transport_model import load_metrics, predict_windows
 
 
@@ -86,6 +86,7 @@ class Stop:
     coordinate: tuple[float, float]
     point_count: int
     visit_start: datetime | None = None
+    samples: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -408,7 +409,18 @@ def _cluster_to_stop(cluster, min_duration_s):
         return None
     avg_lat = sum(point.coordinate[0] for point in cluster) / len(cluster)
     avg_lon = sum(point.coordinate[1] for point in cluster) / len(cluster)
+    # Keep at most five real observations nearest evenly spaced times.
+    from bisect import bisect_left
+    stamps = [point.timestamp for point in cluster]
+    samples = []
+    for i in range(min(5, len(cluster))):
+        target = stamps[0] + (stamps[-1] - stamps[0]) * i / (min(5, len(cluster)) - 1)
+        j = bisect_left(stamps, target)
+        if j and target - stamps[j-1] < stamps[j] - target:
+            j -= 1
+        samples.append(tuple(round(value, 5) for value in cluster[j].coordinate))
     return Stop(
+        samples=tuple(dict.fromkeys(samples)),
         start=cluster[0].timestamp,
         end=cluster[-1].timestamp,
         duration_seconds=duration,
@@ -676,7 +688,7 @@ def export_gpx(segments):
 
 
 # ---------------------------------------------------------------------------
-# Built-in Sample: three busy days of a Seoul National University student
+# Built-in Sample: Finn, September through November
 # ---------------------------------------------------------------------------
 
 SAMPLE_DIR = Path(__file__).with_name("sample_data")
@@ -705,7 +717,7 @@ def ensure_data_loaded():
 
 def active_dataset_label():
     if st.session_state["active_source"] == "sample":
-        return "샘플 기록 (서울 11월 1일~30일)"
+        return "샘플 기록 (Finn · 9월~11월)"
     return f"업로드한 파일 {len(st.session_state['upload_signature'])}개"
 
 
@@ -978,6 +990,23 @@ def render_analysis_controls(show_day_picker=True, *, stacked=False):
             with date_col:
                 day = render_record_calendar(dates)
         else:
+            dated = sorted(d for d in dates if d is not None)
+            if len(dated) > 1:
+                months = sorted({d.strftime("%Y-%m") for d in dated})
+                preset = st.selectbox("분석 기간", ["전체", *months, "직접 선택"])
+                if preset == "직접 선택":
+                    bounds = st.date_input("시작일과 종료일", (dated[0], dated[-1]),
+                                           min_value=dated[0], max_value=dated[-1])
+                    if len(bounds) != 2:
+                        st.info("종료일을 골라 주세요.")
+                        return None, None, None, None
+                    dates = [d for d in dated if bounds[0] <= d <= bounds[1]]
+                elif preset != "전체":
+                    dates = [d for d in dated if d.strftime("%Y-%m") == preset]
+                if not dates:
+                    st.info("이 기간에는 기록이 없어요.")
+                    return None, None, None, None
+                route_days = {d: route_days[d] for d in dates}
             day, stop_col = dates[0], st.container()
         with stop_col:
             stop_min_minutes = st.slider(
@@ -1000,7 +1029,7 @@ def page_home():
 
     with st.container(border=True):
         st.markdown("### 분석할 기록 선택")
-        source_labels = {"sample": "샘플 기록 사용 (서울대생의 11월 · 불규칙한 GPS 기록)", "upload": "내 위치 기록 올리기"}
+        source_labels = {"sample": "샘플 기록 사용 (Finn의 9~11월 · 불규칙한 GPS 기록)", "upload": "내 위치 기록 올리기"}
         choice = st.radio(
             "기록 선택",
             list(source_labels),
@@ -1018,8 +1047,8 @@ def page_home():
                 clear_date_selection()
                 st.session_state.pop("upload_signature", None)
             st.caption(
-                "서울대생이 11월 한 달 동안 공학관·자연과학대학·중앙도서관을 오가고 강남·홍대·잠실까지 다닌 합성 기록입니다. "
-                "도로와 선로를 따라 만든 세 가지 경로에 이동 시간 차이와 GPS 공백을 넣었어요."
+                "합정동에 사는 서울대생 Finn의 91일을 가상으로 만들었어요. "
+                "서울대입구역과 관악산역 중 어디를 거쳐 가면 통학 시간이 더 일정할까요? 9월부터 11월까지의 기록을 비교해 보세요."
             )
         else:
             st.caption(
@@ -1051,6 +1080,8 @@ def page_home():
         n_points = sum(len(s) for s in segs)
         st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록점 {n_points}개")
 
+    if st.session_state["active_source"] == "sample":
+        st.caption("합성 경로와 역 위치 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · ODbL")
     st.markdown("### 주요 기능")
     col1, col2 = st.columns(2)
     with col1:
@@ -1058,7 +1089,7 @@ def page_home():
         st.write("AI가 예측한 이동수단을 시간과 지도 위에 색으로 함께 보여 줍니다. 시간축을 움직이면 그 순간의 위치와 속도가 보입니다.")
         st.markdown("**📅 날짜별 비교**")
         st.write("여러 날의 이동 거리, 이동 시간, 정지 시간, 체류 지점 수를 비교합니다.")
-        st.markdown("**🏆 방문 장소와 이동 분석**")
+        st.markdown("**🏆 방문 장소와 군집 분석**")
         st.write("자주 머문 곳을 묶고, 두 장소 사이에 얼마나 걸렸는지와 하루를 어디서 보냈는지 살펴봐요.")
     with col2:
         st.markdown("**📥 이동 기록과 내보내기**")
@@ -1068,7 +1099,7 @@ def page_home():
     st.markdown(
         """
         1. 위에서 **샘플 기록**을 선택하거나 GPX·Google 타임라인 JSON을 올리세요.
-        2. 왼쪽 메뉴에서 **지도와 타임라인**, **날짜별 비교**, **방문 장소와 이동 분석**, **이동 기록과 내보내기** 중 하나를 선택하세요.
+        2. 왼쪽 메뉴에서 **생활 패턴 요약**, **반복 이동과 통학 경로**, **시간 사용 분석** 등을 골라 보세요.
         3. 화면 상단에서 **날짜**와 **최소 체류 시간**을 조정하고 결과를 살펴보세요.
         """
     )
@@ -1254,6 +1285,7 @@ class GeocodeJob:
     token: str
     total: int
     queue: list = field(default_factory=list)
+    aliases: dict = field(default_factory=dict)
     completed: int = 0
     results: dict = field(default_factory=dict)
     error_count: int = 0
@@ -1272,7 +1304,11 @@ class GeocodeJob:
 
     def snapshot(self):
         with self.lock:
-            return self.completed, self.total, dict(self.results), self.error_count, self.done
+            resolved = dict(self.results)
+            for key, representative in self.aliases.items():
+                if representative in self.results:
+                    resolved[key] = self.results[representative]
+            return self.completed, self.total, resolved, self.error_count, self.done
 
 
 def run_geocode_job(job: GeocodeJob):
@@ -1358,7 +1394,7 @@ def resolve_geocode_provider():
     return "전용 Nominatim", private_endpoint, False, token, None
 
 
-def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None):
+def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None, settings=None):
     provider, endpoint, is_local, token, disabled_msg = resolve_geocode_provider()
     existing = st.session_state.get("geocode_job")
     if disabled_msg is not None:
@@ -1367,26 +1403,40 @@ def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None):
             st.session_state.pop("geocode_job", None)
         return None, disabled_msg
 
-    ordered_days = []
-    if priority_day in route_days:
-        ordered_days.append(priority_day)
-    for d in route_days:
-        if d != priority_day:
-            ordered_days.append(d)
-
+    aliases = {}
     unique_items = []
-    seen_keys = set()
-    priority_keys = []
-    for d in ordered_days:
-        day_segs = route_days.get(d, [])
-        for stop in detect_stops(day_segs, min_duration_s=stop_min_minutes * 60.0):
-            key = coord_key(stop.coordinate)
-            if d == priority_day and key not in priority_keys:
-                priority_keys.append(key)
-            if key not in seen_keys:
-                seen_keys.add(key)
-                unique_items.append((key, stop.coordinate))
-
+    if settings is None:
+        # Timeline needs only the selected day.
+        days = [priority_day] if priority_day in route_days else route_days
+        for d in days:
+            for stop in detect_stops(route_days[d], min_duration_s=stop_min_minutes * 60):
+                key = coord_key(stop.coordinate)
+                if key not in aliases:
+                    aliases[key] = key
+                    unique_items.append((key, stop.coordinate))
+    else:
+        radius, minimum, method = settings
+        visits = defaultdict(list)
+        aggregate_place_visits(route_days, stop_min_minutes, {}, visits=visits,
+                               cluster_radius_m=radius, cluster_min_points=minimum, method=method)
+        groups = defaultdict(list)
+        for items in visits.values():
+            for stop, group in items:
+                groups[group].append(stop.coordinate)
+        for points in groups.values():
+            center = tuple(sum(axis)/len(points) for axis in zip(*points))
+            representative = min(points, key=lambda p: haversine_meters(p, center))
+            # Retain regional information for large clusters.
+            anchors = [representative]
+            for point in points:
+                nearest = min(anchors, key=lambda p: haversine_meters(p, point))
+                if haversine_meters(nearest, point) > 200:
+                    anchors.append(point)
+                    nearest = point
+                aliases[coord_key(point)] = coord_key(nearest)
+            unique_items.extend((coord_key(p), p) for p in anchors)
+    unique_items = list(dict(unique_items).items())
+    seen_keys = set(aliases.items())
     job_key = (
         st.session_state["active_source"],
         st.session_state.get("upload_signature"),
@@ -1396,7 +1446,6 @@ def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None):
         tuple(sorted(seen_keys)),
     )
     if existing is not None and existing.job_key == job_key:
-        existing.prioritize(priority_keys)
         return existing, None
 
     if existing is not None:
@@ -1409,6 +1458,7 @@ def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None):
         local=is_local,
         token=token,
         total=len(unique_items),
+        aliases=aliases,
         queue=list(unique_items),
         done=len(unique_items) == 0,
     )
@@ -1423,7 +1473,7 @@ def osm_place_url(coordinate):
     return f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=18/{lat:.6f}/{lon:.6f}"
 
 
-PLACE_CLUSTER_RADIUS_M = 100
+PLACE_CLUSTER_RADIUS_M = 25
 PLACE_CLUSTER_MIN_POINTS = 3
 
 
@@ -1451,7 +1501,7 @@ def aggregate_place_visits(
     if not visits_to_group:
         return [], unresolved_count
 
-    coordinates = sorted({coord_key(stop.coordinate) for _, stop, _, _ in visits_to_group})
+    coordinates = sorted({xy for _, stop, _, _ in visits_to_group for xy in stop.samples})
     radians = [(math.radians(lat), math.radians(lon)) for lat, lon in coordinates]
     if len(coordinates) < cluster_min_points:
         labels = [-1] * len(coordinates)
@@ -1473,18 +1523,24 @@ def aggregate_place_visits(
             elif label >= 0:
                 color = "#ea580c"
             cluster_points.append({"lat": lat, "lon": lon, "color": color, "cluster": int(label)})
-    cluster_keys = {
-        coordinate: (int(label) if label >= 0 else coordinate)
-        for coordinate, label in zip(coordinates, labels)
-    }
+    point_labels = dict(zip(coordinates, map(int, labels)))
+
+    def assign(stop):
+        votes = Counter(point_labels[xy] for xy in stop.samples if point_labels[xy] >= 0)
+        if not votes or max(votes.values()) < sum(point_labels[xy] < 0 for xy in stop.samples):
+            return ("noise", stop.visit_start or stop.start, stop.coordinate)
+        return point_labels[min((xy for xy in stop.samples if point_labels[xy] >= 0),
+                                key=lambda xy: (-votes[point_labels[xy]], haversine_meters(xy, stop.coordinate)))]
+
     grouped = {}
     for d, stop, name, already_counted in visits_to_group:
+        group = assign(stop)
         entry = grouped.setdefault(
-            cluster_keys[coord_key(stop.coordinate)],
+            group,
             {"이름별 방문": {}, "지역별 횟수": {}, "방문 횟수": 0, "총 체류 초": 0.0, "방문 날짜": set(), "좌표 목록": []},
         )
         if visits is not None:
-            visits[d].append((stop, cluster_keys[coord_key(stop.coordinate)]))
+            visits[d].append((stop, group))
         place = place_map.get(coord_key(stop.coordinate))
         region = place.region if place else ""
         if region:
@@ -1494,7 +1550,7 @@ def aggregate_place_visits(
         name_counts[name] = name_counts.get(name, 0) + int(not already_counted)
         entry["방문 횟수"] += int(not already_counted)
         entry["총 체류 초"] += stop.duration_seconds
-        entry["좌표 목록"].append(stop.coordinate)
+        entry["좌표 목록"].extend(stop.samples)
         if d is not None:
             entry["방문 날짜"].add(d)
 
@@ -1507,7 +1563,7 @@ def aggregate_place_visits(
         region_counts = entry["지역별 횟수"]
         regions = sorted(region_counts, key=lambda name: (-region_counts[name], name))
         total_min = round(entry["총 체류 초"] / 60.0, 1)
-        visits = entry["방문 횟수"]
+        visit_count = entry["방문 횟수"]
         days_set = entry["방문 날짜"]
         coords = entry["좌표 목록"]
         avg_coord = (
@@ -1519,10 +1575,10 @@ def aggregate_place_visits(
                 "_key": group_id,
                 "장소명": representative_name,
                 "지역": regions,
-                "방문 횟수": visits,
-                "체류 좌표 수": len({coord_key(coord) for coord in coords}),
+                "방문 횟수": visit_count,
+                "체류 좌표 수": len(set(coords)),
                 "총 체류 시간 (분)": total_min,
-                "평균 체류 (분)": round(total_min / visits, 1),
+                "평균 체류 (분)": round(total_min / max(1, visit_count), 1),
                 "방문 일수": len(days_set),
                 "최근 방문일": max(days_set).isoformat() if days_set else "날짜 미상",
                 "지도 링크": osm_place_url(avg_coord),
@@ -1792,7 +1848,7 @@ def show_cluster_map(points):
 
 
 def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings):
-    radius, min_points, method = cluster_settings
+    radius, min_points, method, section = cluster_settings
     results = {}
     if job is not None:
         completed, total, results, error_count, done = job.snapshot()
@@ -1806,11 +1862,13 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
         route_days, stop_min_minutes, results, cluster_points=cluster_points,
         cluster_radius_m=radius, cluster_min_points=min_points, method=method, visits=visits
     )
-    section = st.segmented_control("분석", ["방문 장소", "반복 이동", "시간 사용"], default="방문 장소")
-    if section in ("반복 이동", "시간 사용"):
+    if section != "방문 장소와 군집 분석":
         names = {row["_key"]: row["장소명"] for row in rows}
-        trips, budgets = summarize(route_days, visits, names)
-        if section == "반복 이동":
+        merge = st.checkbox("20분 미만의 경유지를 포함해 이동 연결", value=True) if section == "반복 이동과 통학 경로" else True
+        trips, budgets = summarize(route_days, visits, names, 20 if merge else 0)
+        if section == "생활 패턴 요약":
+            show_overview(rows, trips, budgets, visits, names)
+        elif section == "반복 이동과 통학 경로":
             show_trips(trips)
         else:
             show_budget(budgets)
@@ -1824,9 +1882,10 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     st.caption(
         f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 찾아요. "
         "기록이 10분 넘게 끊기면 구간을 나눠요. "
-        "각 구간의 중심 좌표를 소수점 넷째 자리까지 반올림하고 같은 좌표는 한 번만 묶음 분석에 써요."
+        "한 번 머물 때 시간순으로 최대 5점을 뽑고 소수점 다섯째 자리까지 같은 좌표는 한 번만 써요."
     )
-    merged_count = sum(row["체류 좌표 수"] > 1 for row in rows)
+    clusters = [row for row in rows if isinstance(row["_key"], int)]
+    merged_count = len(clusters)
     st.caption(f"여러 좌표를 묶은 장소 {merged_count}곳 · 전체 {len(rows)}곳")
 
     st.subheader(f"체류 지점 지도 ({method})")
@@ -1834,7 +1893,6 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     show_cluster_map(cluster_points)
     st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
     st.subheader("묶인 장소별 방문 기록")
-    clusters = [row for row in rows if row["체류 좌표 수"] > 1]
     if not clusters:
         st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
     for row in clusters:
@@ -1846,7 +1904,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
                 st.caption(f"{label} · {regions}")
             st.write(
                 f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
-                f"중복을 뺀 체류 중심점 {row['체류 좌표 수']}개"
+                f"중복을 뺀 표본 {row['체류 좌표 수']}개"
             )
 
     top_visited = rows[0]
@@ -1908,13 +1966,25 @@ def _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg,
     _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
 
 
-def page_visited_places():
-    st.title("🏆 방문 장소와 이동 분석")
+def page_overview():
+    page_visited_places("생활 패턴 요약")
+
+
+def page_commute():
+    page_visited_places("반복 이동과 통학 경로")
+
+
+def page_budget():
+    page_visited_places("시간 사용 분석")
+
+
+def page_visited_places(section="방문 장소와 군집 분석"):
+    st.title(section)
     route_days, _, _, params = render_analysis_controls(show_day_picker=False)
     if route_days is None:
         return
     stop_min_minutes = params
-    with st.expander("장소 묶기", expanded=True):
+    with st.expander("장소 묶기", expanded=section == "방문 장소와 군집 분석"):
         method = st.radio("군집 분석 방법", ["DBSCAN", "HDBSCAN"], horizontal=True,
                           help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.")
         distance_col, points_col = st.columns(2)
@@ -1928,8 +1998,8 @@ def page_visited_places():
                 "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, PLACE_CLUSTER_MIN_POINTS,
                 help="서로 다른 체류 좌표를 기준으로 세요.",
             )
-    cluster_settings = (radius, min_points, method)
-    job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes)
+    cluster_settings = (radius, min_points, method, section)
+    job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
     if job is not None and not job.done:
         _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
     else:
@@ -2058,9 +2128,12 @@ def main():
                 st.Page(page_home, title="홈", icon="🏠", default=True),
             ],
             "분석": [
+                st.Page(page_overview, title="생활 패턴 요약", icon="📊"),
                 st.Page(page_map_timeline, title="지도와 타임라인", icon="🗺️"),
+                st.Page(page_visited_places, title="방문 장소와 군집 분석", icon="🏆"),
+                st.Page(page_commute, title="반복 이동과 통학 경로", icon="🚇"),
+                st.Page(page_budget, title="시간 사용 분석", icon="⏱️"),
                 st.Page(page_multiday, title="날짜별 비교", icon="📅"),
-                st.Page(page_visited_places, title="방문 장소와 이동 분석", icon="🏆"),
             ],
             "도구": [
                 st.Page(page_export, title="이동 기록과 내보내기", icon="📥"),

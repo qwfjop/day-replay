@@ -23,13 +23,11 @@
 
 ## 현재 상태와 인수인계
 
-2026년 12월 12일 기준 **Day Replay — 위치 기록 탐색기**는 GPX와 Google 지도 앱의 Android·iPhone 타임라인 JSON을 받는다. 지도와 타임라인에서 라디오를 선택하면 해당 위치로 이동하고, 브라우저의 시간축을 움직이면 지도에 그 시각의 위치가 표시된다. 지도에서 사각형이나 다각형을 그려 날짜별 위치 기록도 찾을 수 있다. 경로와 통계 및 내보내기에는 날짜의 전체 기록을 사용한다. 지도에 필요한 HTML·CSS·JS 및 OpenLayers 라이선스는 `replay_map/`에 있으며 배포와 제출 ZIP에 함께 포함한다. 속도·활동, 날짜별 비교, 자주 방문한 장소, Markdown·CSV·GPX 내보내기도 제공한다.
+2026년 12월 13일 기준 **Day Replay — 위치 기록 탐색기**는 GPX와 Google 지도 앱의 Android·iPhone 타임라인 JSON을 받는다. 지도와 타임라인에서 라디오를 선택하면 해당 위치로 이동하고, 브라우저의 시간축을 움직이면 지도에 그 시각의 위치가 표시된다. 지도에서 사각형이나 다각형을 그려 날짜별 위치 기록도 찾을 수 있다. 경로와 통계 및 내보내기에는 날짜의 전체 기록을 사용한다. 지도에 필요한 HTML·CSS·JS 및 OpenLayers 라이선스는 `replay_map/`에 있으며 배포와 제출 ZIP에 함께 포함한다. 속도·활동, 날짜별 비교, 자주 방문한 장소, Markdown·CSV·GPX 내보내기도 제공한다.
 
-이 폴더에서 `streamlit run app.py`로 실행한다(`base` 또는 `computing` Conda 환경 모두 동작). 필요한 경우 `python -m pip install -r requirements.txt`로 의존성을 설치한다. 홈에서 서울대생의 바쁜 사흘(2026-12-08~10) **샘플 기록**을 바로 보거나 **내 위치 기록 올리기**를 선택한다. 앱의 안내와 분석 화면은 한국어로 제공한다. 웹 배포, 보고서 작성, eTL 제출은 별도 작업으로 남아 있다.
+이 폴더에서 `streamlit run app.py`로 실행한다(`base` 또는 `computing` Conda 환경 모두 동작). 필요한 경우 `python -m pip install -r requirements.txt`로 의존성을 설치한다. 홈에서 Finn의 91일(2026-09-01~11-30) **샘플 기록**을 바로 보거나 **내 위치 기록 올리기**를 선택한다. 앱의 안내와 분석 화면은 한국어로 제공한다. 배포 화면 확인, 보고서 작성, eTL 제출은 별도 작업으로 남아 있다.
 
-**지도와 타임라인**과 **자주 방문한 장소**에서 백그라운드 스레드(`GeocodeJob`)로 모든 날짜의 체류 지점 장소명을 비동기 조회한다. 화면 전체를 막지 않고 경로·체류 지점·지도를 즉시 표시하며, 조회 중에는 `장소명을 가져오고 있습니다... (k/N)` 문구만 `@st.fragment(run_every=1.5)`로 갱신하고 현재 선택한 날짜의 체류 지점을 우선 조회한다. 좌표는 소수점 4자리(~11 m) 기준으로 중복 제거하며, 샘플 기록과 **개인정보 없는 채점용 기록**에는 공개 Nominatim(요청 간격 1.1초, 24시간 메모리 캐시, 개수 제한 없음)을 사용한다. 모든 조회가 끝나면 **자주 방문한 장소** 페이지에서 최다 방문 장소 KPI, 상위 10곳 가로 막대 그래프, 전체 순위표를 표시한다. [Nominatim 이용 정책](https://operations.osmfoundation.org/policies/nominatim/)
-
-일반 업로드 위치 기록의 장소 조회는 이 Mac의 로컬 Nominatim 또는 배포 앱에 연결한 전용 Nominatim을 사용한다. 배포 앱에는 전용 서버의 HTTPS 역지오코딩 주소와 Bearer 토큰을 `NOMINATIM_PRIVATE_REVERSE_URL`과 `NOMINATIM_PRIVATE_TOKEN`으로 설정한다. 배포 서버 연결은 아직 하지 않았다.
+지도와 타임라인은 선택한 날의 체류지를, 생활 패턴 요약·방문 장소와 군집 분석·반복 이동과 통학 경로·시간 사용 분석은 선택 기간의 군집 대표 좌표를 조회한다. 카카오 키가 있으면 카카오가 기본이며 업로드 파일은 동의를 받는다. 기존 OSM 선택지도 유지한다. 체류 구간당 최대 5개 GPS 표본을 뽑고 DBSCAN 기본 반경은 25m다. 실행·제출 시 mobility.py, sample_month.py, sample_data/finn.zip과 sample_data/stations.json을 포함한다. 기존 GPX 3개는 회귀 테스트용이다.
 
 이 Mac의 로컬 Nominatim 런타임과 한국 지도 데이터는 과제 폴더의 숨김 디렉터리 `.nominatim/`에 둔다. 로컬 검증에만 쓰므로 과제 ZIP과 배포 소스에서 제외한다. 재실행이 필요하면 과제 폴더에서 `sh .nominatim/start-day-replay.sh`를 실행하고 [로컬 Day Replay](http://127.0.0.1:8502)를 연다. PostgreSQL은 Unix 소켓, 역지오코딩 API와 이 Streamlit 인스턴스는 각각 루프백 8088과 8502에서 동작한다.
 
@@ -646,3 +644,10 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 
 - 4분 기준 기존 10,640점 → 체류 240구간 → 중복 제거한 중심 45점. 화면에 단계별 개수를 표시하고 지도와 타임라인의 배경 지도만 저채도로 변경했다.
 - 2026년 11월 1~30일 샘플은 11,251점 → 256구간 → 47점. computing에서 test_timeline 17개 통과. 브라우저 색상은 미확인.
+
+### REQ-2026-12-13-096 — Finn의 석 달과 균형 표본
+
+- REQ-095 후속. 사용자는 1,000개 기준을 서로 다른 체류 중 GPS 표본으로 선택했다. AI로 91일 합성 일정과 표본 추출, 경유지 포함 비교, 월별 생활 반경과 시간 사용 분석을 구현했다. 좌표·시간만 들어 있는 25,678점에서 2분 기준 2,736개, 4분 기준 2,576개를 얻었다.
+- tools/extract_osm.py로 한국 OSM PBF를 JSON으로 변환하고 tools/finn_routes.py에 JSON과 임시 폴더를 넘긴 뒤 tools/finn.py에 같은 폴더와 sample_data/finn.zip을 넘긴다. 네트워크 파일은 직접 만든 로컬 파일만 사용한다. 고정 시드 20260901. 도로·역·선로는 [OpenStreetMap 기여자](https://www.openstreetmap.org/copyright) 자료(ODbL)다. [서울대 건물 코드](https://eng.snu.ac.kr/communication/notice/notice?bbsidx=1384&fileidx=1615&md=preview#page=18)를 참고했다. 30동 등 일부 건물은 근사 위치다. 셔틀·철도는 합성 경로이며 실제 운행 기록이 아니다.
+- app.py, mobility.py에서 체류와 이동을 분리하고 20분 미만 경유지 연결, 32점 거리 재표본화와 계층 군집 비교를 추가했다. 경로별 역 이름은 별도 역 위치와 관측점 사이 거리로 추정한다. 카카오 조회와 분리된다.
+- computing 환경 test_finn 및 test_timeline 20개 통과. 외부 조회를 끈 AppTest로 분석 6화면 및 월별 전환 확인. 기본 아침 구간의 관악산역 인근 18건 중앙값 64.5분, 서울대입구역 인근 14건 56.4분. 실제 카카오 응답, 배포 브라우저, eTL 제출은 확인하지 않았다.

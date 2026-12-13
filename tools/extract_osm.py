@@ -4,11 +4,11 @@ import sys
 
 import osmium
 
-SOUTH, NORTH, WEST, EAST = 37.44, 37.58, 126.88, 127.13
+SOUTH, NORTH, WEST, EAST = 37.44, 37.60, 126.88, 127.13
 
 
 def inside(lat, lon):
-    return SOUTH <= lat <= NORTH and WEST <= lon <= EAST
+    return (SOUTH <= lat <= NORTH and WEST <= lon <= EAST) or (36.30 <= lat <= 36.39 and 127.33 <= lon <= 127.45)
 
 
 class Handler(osmium.SimpleHandler):
@@ -44,7 +44,7 @@ class Handler(osmium.SimpleHandler):
             points = [(node.ref, node.location.lat, node.location.lon) for node in w.nodes if node.location.valid()]
         except osmium.InvalidLocationError:
             return
-        if not points or not any(inside(lat, lon) for _, lat, lon in points):
+        if not points or not any(inside(lat, lon) or (railway == "rail" and 36.3 < lat < 37.56 and 126.8 < lon < 127.5) for _, lat, lon in points):
             return
         if named:
             lat = sum(p[1] for p in points) / len(points)
