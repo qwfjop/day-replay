@@ -419,6 +419,81 @@ def _route_dot_uri(rgb: tuple[int, int, int], size: int = 32) -> str:
     return "data:image/png;base64," + b64encode(png).decode("ascii")
 
 
+@lru_cache(maxsize=8)
+def _endpoint_icon_uri(rgb: tuple[int, int, int], letter: str, size: int = 48) -> str:
+    glyphs = {
+        "S": (
+            "01110",
+            "10001",
+            "10000",
+            "01110",
+            "00001",
+            "10001",
+            "01110",
+        ),
+        "E": (
+            "11111",
+            "10000",
+            "10000",
+            "11110",
+            "10000",
+            "10000",
+            "11111",
+        ),
+    }
+    bitmap = glyphs.get(letter, ())
+    scale = 3
+    gw = len(bitmap[0]) * scale if bitmap else 0
+    gh = len(bitmap) * scale if bitmap else 0
+    ox = (size - gw) // 2
+    oy = (size - gh) // 2
+
+    r, g, b = rgb
+    cx = (size - 1) / 2.0
+    cy = (size - 1) / 2.0
+    outer_r = size * 0.46
+    inner_r = size * 0.40
+
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        dy = y - cy
+        for x in range(size):
+            dist = math.hypot(x - cx, dy)
+            outer_a = max(0.0, min(1.0, outer_r + 0.5 - dist))
+            if outer_a <= 0.0:
+                row.extend((0, 0, 0, 0))
+                continue
+            inner_a = max(0.0, min(1.0, inner_r + 0.5 - dist))
+            pr = int(round(r * inner_a + 255 * (1.0 - inner_a)))
+            pg = int(round(g * inner_a + 255 * (1.0 - inner_a)))
+            pb = int(round(b * inner_a + 255 * (1.0 - inner_a)))
+            if bitmap and ox <= x < ox + gw and oy <= y < oy + gh:
+                if bitmap[(y - oy) // scale][(x - ox) // scale] == "1":
+                    pr, pg, pb = 255, 255, 255
+            row.extend((pr, pg, pb, int(round(outer_a * 255))))
+        rows.append(bytes(row))
+
+    raw = b"".join(rows)
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack("!I", len(data))
+            + tag
+            + data
+            + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(raw, 9))
+        + _chunk(b"IEND", b"")
+    )
+    return "data:image/png;base64," + b64encode(png).decode("ascii")
+
+
 def show_trips(trips):
     st.caption(
         f"{MIN_COMPARABLE_TRIPS}회 이상 반복된 이동 구간만 비교해요. 경유지 연결을 켜면 20분 이상 머문 곳끼리 비교하며, 같은 날 기록 중 10분 넘게 끊긴 이동은 제외했어요."
@@ -511,8 +586,26 @@ def show_trips(trips):
             for i, name in enumerate(stats["경로"])
         }
         endpoint_rows = [
-            {"pos": paths[representative][0], "rgb": [0, 150, 80], "label": "S"},
-            {"pos": paths[representative][-1], "rgb": [220, 60, 40], "label": "E"},
+            {
+                "pos": paths[representative][0],
+                "icon_data": {
+                    "url": _endpoint_icon_uri((0, 150, 80), "S"),
+                    "width": 48,
+                    "height": 48,
+                    "anchorX": 24,
+                    "anchorY": 24,
+                },
+            },
+            {
+                "pos": paths[representative][-1],
+                "icon_data": {
+                    "url": _endpoint_icon_uri((220, 60, 40), "E"),
+                    "width": 48,
+                    "height": 48,
+                    "anchorX": 24,
+                    "anchorY": 24,
+                },
+            },
         ]
         layers = [
             pdk.Layer(
@@ -524,25 +617,13 @@ def show_trips(trips):
                 width_min_pixels=3,
             ),
             pdk.Layer(
-                "ScatterplotLayer",
+                "IconLayer",
                 endpoint_rows,
                 id="endpoints",
+                get_icon="icon_data",
                 get_position="pos",
-                get_fill_color="rgb",
-                radius_min_pixels=10,
-                radius_max_pixels=14,
-            ),
-            pdk.Layer(
-                "TextLayer",
-                endpoint_rows,
-                id="endpoint-labels",
-                get_position="pos",
-                get_text="label",
-                get_color=[255, 255, 255, 255],
-                get_size=11,
-                get_alignment_baseline="'center'",
-                get_text_anchor="'middle'",
-                font_weight="bold",
+                get_size=26,
+                size_units="'pixels'",
             ),
         ]
         view = pdk.data_utils.compute_view([point for path in paths for point in path], view_proportion=0.88)
@@ -3142,6 +3223,28 @@ def page_visited_places(section="방문 장소와 군집 분석"):
     tech = is_tech_mode()
     page_title = section if (section != "방문 장소와 군집 분석" or tech) else "자주 방문한 장소 분석"
     st.title({"생활 패턴 요약":"생활 패턴","시간 사용 분석":"시간 분석","반복 이동과 통학 경로":"이동 경로 비교","자주 방문한 장소 분석":"방문 장소"}.get(page_title,page_title))
+    if section == "반복 이동과 통학 경로":
+        ensure_data_loaded()
+        segments = st.session_state["active_segments"]
+        errors = st.session_state["active_errors"]
+        for error in errors:
+            st.warning(error)
+        if not segments:
+            st.info("불러온 위치 기록이 없습니다. **홈**에서 샘플 기록을 선택하거나 GPX·Google 타임라인 JSON을 올려 주세요.")
+            return
+        route_days = split_route(segments)
+        if not get_sorted_days(route_days):
+            st.info("불러온 파일에 위치 기록이 없습니다.")
+            return
+        stop_min_minutes = 10
+        radius, min_points, method = 800, 5, "DBSCAN"
+        cluster_settings = (radius, min_points, method, section)
+        job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
+        if job is not None and not job.done:
+            _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
+        else:
+            _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
+        return
     if section != "방문 장소와 군집 분석":
         route_days, _, _, params = render_analysis_controls(show_day_picker=False)
         if route_days is None:
@@ -3451,7 +3554,7 @@ def page_credits():
           - **◌ Noise (점선 원)**: 어느 Cluster에도 속하지 않는 이상치 또는 단발성 체류 지점
           - **색 테두리 (Convex Hull)**: 같은 Cluster에 속한 점들을 감싼 볼록 다각형 영역
         - **RMS (Root Mean Square)**: 경로 간 유사도 및 월별 생활 반경 계산에 사용하는 제곱평균제곱근 거리
-        - **경로 구분**: 각 이동을 거리순 32개 지점으로 Resampling한 뒤, 대응점 간 RMS 거리(기본 500m) 기준으로 유사한 경로를 하나로 묶습니다. 교통수단이 달라도 이동 경로가 비슷하면 함께 묶일 수 있습니다.
+        - **경로 구분**: 각 이동을 거리순 32개 지점으로 Resampling한 뒤, 대응점 간 RMS 거리(기본 500m) 기준으로 유사한 경로를 하나로 묶습니다. `이동 경로 비교`에서는 서로 다른 목적지가 한 군집으로 섞이지 않도록 `DBSCAN (eps=800m, min_samples=5)` 기준으로 출발지·도착지를 묶습니다.
         - **P90 (90th percentile)**: 과거 이동 시간 분포에서 상위 90% 기준 소요 시간(여유 출발 시각 계산에 활용)
         - **XGBoost**: Microsoft GeoLife 데이터로 학습해 1분 단위 속도·가속도·정지 비율 등으로 이동수단을 예측하는 분류 모델
         - **Reverse Geocoding**: GPS 좌표(위도·경도)를 건물명 또는 도로명 주소로 변환하는 과정(카카오맵 로컬 API 사용)

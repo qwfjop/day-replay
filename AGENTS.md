@@ -821,3 +821,12 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `weather_panel(frame, fallback_frame=None)`의 최소 일수 기준을 3일(전체 날짜 6일)로 완화하고, 단일 경로 선택 시 강수일이 부족하면 해당 `출발지 → 도착지` 전체 구간 기준으로 자동 fallback 비교하도록 개선(`rainfall` timeout도 8초로 여유 확보).
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건.
+
+- `REQ-2026-12-13-136` (2026-12-13 KST):
+  - 요청: `이동 경로 지도`에서 `S`/`E` 라벨이 보이지 않는 문제 해결, `경로 4`/`경로 6`처럼 다른 목적지가 DDP 클러스터에 섞이는 과도한 클러스터링 개선, 그리고 `이동 경로 비교`에서 `분석 기간`·`최소 체류 시간` 컨트롤 제거.
+  - 반영:
+    - `app.py`에 표준 라이브러리(`struct`, `zlib`, `base64`) 기반 48×48 원형 배지 PNG 생성 헬퍼 `_endpoint_icon_uri()` 추가(초록 원 + 흰색 `S`, 빨강 원 + 흰색 `E`, 흰색 외곽선) 및 `show_trips()`의 `ScatterplotLayer`+`TextLayer`를 단일 `IconLayer`로 교체.
+    - `page_visited_places()`에서 `이동 경로 비교`(`section == "반복 이동과 통학 경로"`) 분기를 분리해 `분석 기간`·`최소 체류 시간` 컨트롤을 제거하고, 전용 `DBSCAN (eps=800m, min_samples=5)` 설정을 적용해 서울대 캠퍼스는 하나로 묶으면서 DDP에 혜화·남산 등 타 목적지가 섞이지 않도록 개선(집↔서울대 52·54회, 집↔DDP 16·14회 순수 2개 경로).
+    - `page_credits()`(`ℹ️ 출처 및 안내`)에 `이동 경로 비교`의 `DBSCAN (eps=800m, min_samples=5)` 기준 안내 반영.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `S`/`E` PNG 배지 픽셀 검증 통과, `AppTest` `page_commute` 예외 0건 및 `분석 기간`·`최소 체류 시간` 미노출 확인.
