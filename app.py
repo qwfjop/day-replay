@@ -1,4 +1,3 @@
-"""Day Replay — Location History Explorer."""
 
 from bisect import bisect_left, bisect_right
 import calendar
@@ -36,11 +35,9 @@ import streamlit as st
 from importlib import reload
 import resources
 
-# Streamlit Cloud can rerun app.py while keeping imported modules in memory.
 if not {"neutrino.json", "olms.js", "sample_gps_v2.zip", "icon_run.png", "icon_car.png", "icon_train.png"}.issubset(resources.RESOURCES):
     reload(resources)
 RESOURCES = resources.RESOURCES
-
 
 
 from sklearn.cluster import DBSCAN, HDBSCAN
@@ -54,15 +51,13 @@ from sklearn.cluster import AgglomerativeClustering
 
 @st.cache_resource(show_spinner=False)
 def asset(name):
-    """Read bundled data in memory. Nothing is extracted to the user's disk."""
     encoded = RESOURCES[name]
     return lzma.decompress(b64decode(encoded))
 
 
-# Movement prediction
 @st.cache_resource(show_spinner=False)
+# 1분 단위로 속도랑 가속도 뽑아서 XGBoost로 이동수단 예측
 def load_model():
-    """모델과 메타데이터를 한 번만 읽는다. 파일이나 xgboost를 쓸 수 없으면 None을 돌려준다."""
     try:
         import xgboost as xgb
 
@@ -86,13 +81,11 @@ def haversine_m(lat1, lon1, lat2, lon2):
 
 
 def window_features(points, metadata):
-    """(초 단위 시각, 위도, 경도) 목록을 학습 노트북과 같은 1분 창 특징 표로 바꾼다."""
     frame = pd.DataFrame(points, columns=["t", "lat", "lon"]).drop_duplicates("t").sort_values("t")
     if len(frame) < 2:
         return pd.DataFrame()
     t, lat, lon = frame["t"].to_numpy(), frame["lat"].to_numpy(), frame["lon"].to_numpy()
 
-    # 연속한 두 기록점 사이를 한 구간(edge)으로 보고 거리·속도·방향을 계산한다.
     dt = np.diff(t)
     distance = haversine_m(lat[:-1], lon[:-1], lat[1:], lon[1:])
     speed = distance / np.where(dt > 0, dt, np.nan) * 3.6
@@ -114,7 +107,6 @@ def window_features(points, metadata):
     if edges.empty:
         return pd.DataFrame()
 
-    # 바로 앞 구간과 이어져 있을 때만 가속도와 방향 변화를 구한다.
     prev_dt = edges["mid"].diff()
     continuous = (prev_dt > 0) & (prev_dt <= max_gap)
     edges["accel"] = (edges["speed"].diff().abs() / prev_dt).where(continuous)
@@ -150,7 +142,6 @@ def window_features(points, metadata):
 
 @lru_cache(maxsize=512)
 def predict_windows(points):
-    """1분 창마다 (창 시작 초, 기록 시간 초, 예측 이동수단, 이동 거리 m) 목록을 돌려준다. 모델이 없으면 None."""
     loaded = load_model()
     if loaded is None:
         return None
@@ -169,14 +160,12 @@ def predict_windows(points):
     return tuple(zip(starts.tolist(), features["duration_s"].tolist(), names, features["distance_sum_m"].tolist()))
 
 
-# Visits, trips and time budgets
 MAX_GAP = 600
 
 
 def summarize(days, visits, names, transfer_minutes=0, intervals=None):
     trips, budgets = [], []
     for day in sorted(d for d in days if d is not None):
-        # Merge overlapping uploads by timestamp. Never count the same second twice.
         points = {
             p.timestamp: p.coordinate
             for segment in days[day]
@@ -301,6 +290,7 @@ def _time_features(hour_float, is_weekend):
     return [math.sin(rad), math.cos(rad), is_rush, 1.0 if is_weekend else 0.0]
 
 
+# 시간대랑 주말 여부 넣어서 Ridge 회귀로 추천 출발 시각 계산
 def departure_plan(frame, minutes):
     st.subheader("도착 목표")
     if len(frame) < 10:
@@ -422,7 +412,6 @@ def weekly_heatmap(intervals, days, names, rows=None):
             totals[(cur.weekday(), cur.hour, cat)] += (end - cur).total_seconds() / 60.0
             cur = end
 
-    # Per (weekday, hour) averages across all categories
     grid_rows = []
     hourly_by_weekday = {}
     for weekday, n in sorted(counts.items()):
@@ -534,6 +523,7 @@ def rainfall(lat,lon,start,end):
     return dict(zip(data["time"],data["precipitation_sum"]))
 
 
+# Open-Meteo API로 비 온 날이랑 안 온 날 이동 시간 비교
 def weather_panel(frame, fallback_frame=None):
     with st.expander("비가 온 날은 더 오래 걸렸을까?"):
         st.caption("출발 지역의 일 강수량 기준 · [Open-Meteo](https://open-meteo.com/) · CC BY 4.0")
@@ -616,9 +606,9 @@ def weather_panel(frame, fallback_frame=None):
 
 
 ROUTE_PALETTE = [
-    [255, 92, 95],   # 빨강 (#ff5c5f)
-    [53, 199, 89],   # 초록 (#35c759)
-    [251, 200, 0],   # 노랑 (#fbc800)
+    [255, 92, 95],
+    [53, 199, 89],
+    [251, 200, 0],
     [169, 93, 195],
     [0, 151, 135],
     [165, 95, 60],
@@ -750,7 +740,6 @@ def show_trips(trips):
         frame = sufficient.reset_index(drop=True)
     else:
         st.info(f"{MIN_COMPARABLE_TRIPS}회 이상 반복된 이동 구간이 없어 전체 이동 구간을 보여줘요.")
-    # Lead with a frequent morning trip so transfers can be compared immediately.
     morning = frame[(frame["출발"] >= "05:00") & (frame["출발"] < "11:00")]
     pairs = (morning if len(morning) else frame).value_counts(["출발지", "도착지"])
     start, finish = pairs.index[0]
@@ -950,13 +939,13 @@ def _point_to_polyline_distances(points, polyline):
     return np.linalg.norm(points[:, None, :] - proj, axis=2).min(axis=1)
 
 
+# 비슷한 길로 다닌 이동끼리 같은 경로로 묶기
 def route_labels(paths, threshold=500):
-    """Cluster routes by symmetric P75 point-to-polyline cross-track distance."""
     if len(paths) < 2:
         return ["경로 1"] * len(paths)
     ref = paths[0][0]
     n_pts = 64
-    trim = 5  # ~8% at each end so different buildings inside the same origin/dest cluster stay together
+    trim = 5
     polys = [project([ref, *path])[1:] for path in paths]
     query_pts = []
     for xy in polys:
@@ -1112,10 +1101,6 @@ def show_overview(rows, trips, budgets, visits, names):
         for (key, weekday, hour), days in shown:
             st.write(f"{'월화수목금토일'[weekday]}요일 {hour}시대 · {names[key]} · {len(days)}일")
 
-
-# ---------------------------------------------------------------------------
-# Data Models, GPX Parsing & Analytics
-# ---------------------------------------------------------------------------
 
 SEOUL = ZoneInfo("Asia/Seoul")
 EARTH_RADIUS_M = 6371000.0
@@ -1439,6 +1424,7 @@ def haversine_meters(coord1, coord2):
     return 2 * EARTH_RADIUS_M * math.asin(min(1.0, math.sqrt(a)))
 
 
+# 한 곳에 일정 시간 이상 머물렀으면 체류 지점으로 잡기
 def detect_stops(segments, max_radius_m=30.0, min_duration_s=120.0):
     stops, explicit_visits = [], []
     for segment in segments:
@@ -1483,7 +1469,6 @@ def _cluster_to_stop(cluster, min_duration_s):
         return None
     avg_lat = sum(point.coordinate[0] for point in cluster) / len(cluster)
     avg_lon = sum(point.coordinate[1] for point in cluster) / len(cluster)
-    # Keep at most five real observations nearest evenly spaced times.
     from bisect import bisect_left
     stamps = [point.timestamp for point in cluster]
     samples = []
@@ -1547,14 +1532,12 @@ def prediction_points(segment):
 
 
 def segment_legs(segment, stops=()):
-    """경로를 1분마다 AI로 예측하고, 같은 이동수단이 이어지는 시간을 한 이동 구간으로 묶는다."""
     samples = prediction_points(segment)
     timed = [TrackPoint((lat,lon), datetime.fromtimestamp(t, SEOUL)) for t,lat,lon in samples]
     windows = predict_windows(samples)
     if not windows:
         return []
 
-    # 체류 지점에 머문 시간과 겹치는 1분 창은 이동이 아니므로 뺀다.
     stays = [(stop.start.timestamp(), stop.end.timestamp()) for stop in stops]
     rows = [row for row in windows if not any(lo < row[0] + 60 and row[0] < hi for lo, hi in stays)]
 
@@ -1571,7 +1554,6 @@ def segment_legs(segment, stops=()):
     merged = []
     for start, moving, mode, distance in rows:
         join(merged, {"start": start, "end": start + 60, "mode": mode, "moving": moving, "distance": distance})
-    # 3분보다 짧게 끊긴 예측은 흔들림인 경우가 많아 바로 앞 구간에 붙인 뒤, 같은 수단끼리 다시 합친다.
     smoothed = []
     for leg in merged:
         join(smoothed, leg, keep_mode=leg["end"] - leg["start"] < MIN_LEG_SECONDS)
@@ -1590,12 +1572,10 @@ def segment_legs(segment, stops=()):
 
 
 def day_legs(segments, stops):
-    """날짜의 경로 구간마다 이동 구간 목록을 만든다. {경로 번호: [Leg, ...]}"""
     return {index: segment_legs(segment, stops) for index, segment in enumerate(segments) if segment[0].kind == "path"}
 
 
 def flat_legs(stats):
-    """경로 순서대로 모든 이동 구간을 한 줄로 늘어놓는다."""
     return [leg for index in sorted(stats.legs) for leg in stats.legs[index]]
 
 
@@ -1610,7 +1590,6 @@ def segment_transport(segment):
     for leg in segment_legs(segment):
         seconds[leg.mode] = seconds.get(leg.mode, 0.0) + leg.moving_seconds
     if not seconds:
-        # 기록점이 드문 구글 경로는 AI가 예측하지 못하므로 구글이 기록한 이동수단을 보인다.
         recorded = [point.transport for point in segment if point.transport]
         if recorded:
             return TRANSPORT_LABELS.get(max(set(recorded), key=recorded.count), "❔ 이동수단 미상")
@@ -1685,7 +1664,6 @@ def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0):
     avg_moving_kmh = (distance_km / (moving_seconds / 3600.0)) if moving_seconds > 0 else 0.0
     stops = detect_stops(segments, max_radius_m=stop_radius_m, min_duration_s=stop_min_minutes * 60.0)
 
-    # 이동수단별 시간은 AI가 예측한 이동 구간으로 센다.
     legs = day_legs(segments, stops)
     mode_seconds = {"Stopped": stopped_seconds}
     for leg_list in legs.values():
@@ -1778,10 +1756,6 @@ def export_gpx(segments):
     return "\n".join(lines).encode("utf-8")
 
 
-# ---------------------------------------------------------------------------
-# Built-in Sample: 3-Month Commute & Daily Life (September through November)
-# ---------------------------------------------------------------------------
-
 SHORT_TRACKS = ('day_replay_sample_2026-12-08.gpx', 'day_replay_sample_2026-12-09.gpx', 'day_replay_sample_2026-12-10.gpx')
 
 
@@ -1837,7 +1811,6 @@ def november():
         weekend = date.weekday() >= 5
         source = templates[0 if weekend else (i + i // 7) % 3]
         if weekend:
-            # Morning park loop, sometimes followed by a second outing.
             source = [p for p in source if p[0].hour < 8]
             if i % 2:
                 source += [(t + timedelta(hours=7), lat, lon) for t, lat, lon in source]
@@ -1866,7 +1839,6 @@ def november():
 
 @st.cache_data(show_spinner=False)
 def finn():
-    # Fall 2026 sample with DDP visits.
     with ZipFile(BytesIO(asset("sample_gps_v2.zip"))) as archive:
         return tuple((name, archive.read(name)) for name in archive.namelist())
 
@@ -1982,7 +1954,6 @@ def route_map_component():
 
 
 def month_bar_data(route_days, active_day):
-    """선택한 연·월의 날짜별 이동 거리(km) 막대 데이터를 만든다."""
     if active_day is None:
         return []
     days_in_month = calendar.monthrange(active_day.year, active_day.month)[1]
@@ -2095,7 +2066,6 @@ def show_map(route_days, day, stats, selection, timeline_items=None):
             visits.append([start, end, *segment[0].coordinate])
         elif segment[0].kind == "path" and not stats.legs.get(index):
             bands.append([start, end, False, None])
-    # 이동 구간은 이동수단 색으로 지도 선과 시간 막대에 함께 칠한다.
     moves = [[seconds_of_day(leg.start), seconds_of_day(leg.end), leg.label, round(leg.speed_kmh)] for leg in legs]
     bands.extend([lo, hi, False, MODE_COLORS[leg.mode]] for (lo, hi, _, _), leg in zip(moves, legs))
     bands.extend([seconds_of_day(stop.start), seconds_of_day(stop.end), True, None] for stop in stops)
@@ -2466,7 +2436,6 @@ def coord_key(coordinate):
 
 
 def kakao_api_key():
-    """카카오 REST API 키를 환경 변수 또는 Streamlit Secrets에서 읽는다. 없으면 빈 문자열."""
     key = os.getenv("KAKAO_REST_API_KEY", "").strip()
     if key:
         return key
@@ -2480,7 +2449,6 @@ _KAKAO_CACHE: dict[tuple[float, float], ResolvedPlace | None] = {}
 
 
 def lookup_kakao_cached(coordinate, key):
-    """같은 좌표(약 11 m)는 앱이 켜져 있는 동안 카카오에 다시 묻지 않는다."""
     cache_key = coord_key(coordinate)
     with _PUBLIC_CACHE_LOCK:
         if cache_key in _KAKAO_CACHE:
@@ -2493,12 +2461,11 @@ def lookup_kakao_cached(coordinate, key):
     return place
 
 
+# 카카오맵 API로 위도/경도를 건물명이나 주소로 변환
 def lookup_kakao(coordinate, key):
-    """카카오 로컬 API의 좌표→주소 변환으로 건물명 또는 도로명·지번 주소를 찾는다."""
     latitude, longitude = coordinate
     query = urlencode({"x": longitude, "y": latitude})
     request = Request(f"{KAKAO_COORD2ADDRESS_URL}?{query}", headers={"Authorization": f"KakaoAK {key}"})
-    # 카카오는 초당 요청 제한이 넉넉해 0.1초 간격으로 보낸다.
     with _RATE_LOCK:
         wait = _RATE_STATE["last_request"] + 0.1 - monotonic()
         if wait > 0:
@@ -2560,7 +2527,6 @@ def run_geocode_job(job: GeocodeJob):
                 return
             key, coordinate = job.queue.pop(0)
         place, failed = None, True
-        # 공유 서버에서는 요청 제한(429)이나 시간 초과가 잦아 2초, 4초 쉬고 다시 시도한다.
         for attempt in range(3):
             try:
                 place = lookup_kakao_cached(coordinate, job.token)
@@ -2608,7 +2574,6 @@ def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None, settings
     aliases = {}
     unique_items = []
     if settings is None:
-        # Timeline needs only the selected day.
         days = [priority_day] if priority_day in route_days else route_days
         for d in days:
             for stop in detect_stops(route_days[d], min_duration_s=stop_min_minutes * 60):
@@ -2628,7 +2593,6 @@ def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None, settings
         for points in groups.values():
             center = tuple(sum(axis)/len(points) for axis in zip(*points))
             representative = min(points, key=lambda p: haversine_meters(p, center))
-            # Retain regional information for large clusters.
             anchors = [representative]
             for point in points:
                 nearest = min(anchors, key=lambda p: haversine_meters(p, point))
@@ -2679,6 +2643,7 @@ PLACE_CLUSTER_RADIUS_M = 25
 PLACE_CLUSTER_MIN_POINTS = 3
 
 
+# DBSCAN으로 자주 간 체류 지점들 클러스터링
 def aggregate_place_visits(
     route_days, stop_min_minutes, place_map, *, cluster_points=None,
     cluster_radius_m=PLACE_CLUSTER_RADIUS_M, cluster_min_points=PLACE_CLUSTER_MIN_POINTS,
@@ -2802,7 +2767,6 @@ def aggregate_place_visits(
 
 
 def prediction_gaps(segments, stops):
-    """체류와 예측 창을 제외한 시간 범위와 미분류 사유를 반환한다."""
     stays = [(stop.start.timestamp(), stop.end.timestamp()) for stop in stops]
     gaps = []
     for index, segment in enumerate(segments, 1):
@@ -3046,7 +3010,6 @@ def page_map_timeline():
 
 
 def render_motion(stats):
-    """언제 어떤 이동수단으로 얼마나 빨리 움직였는지 시간축 그래프와 표로 보여 준다."""
     st.subheader("이동 흐름")
     legs = flat_legs(stats)
     if not legs:
@@ -3160,7 +3123,6 @@ def show_cluster_map(points, height=780, cluster_names=None, selected_cluster=No
     noise_rgb = [71, 85, 105]
     outlines = []
     for cluster, members in frame[frame["cluster"] >= 0].groupby("cluster"):
-        # 20m 여백을 두어 점이 일렬로 있는 군집도 영역으로 보이게 한다.
         lat_pad = 20 / 111_320
         lon_pad = lat_pad / max(0.01, math.cos(math.radians(members["lat"].mean())))
         padded = [
@@ -3869,6 +3831,7 @@ def page_credits():
     )
 
 
+# 메인 앱 설정 및 사이드바 메뉴 연결
 def main():
     st.set_page_config(page_title="Day Replay — 위치 기록 탐색기", layout="wide")
     ensure_data_loaded()
