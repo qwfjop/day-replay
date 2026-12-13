@@ -665,3 +665,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 
 - REQ-098 이후 mobility import 오류를 없애기 위해 mobility.py와 transport_model.py를 app.py에 통합했다. RESOURCES에 실행 자료를 압축해 담았다. 원본 자료는 개발용이며 변경 시 내장 자료도 갱신해야 한다. API 키는 넣지 않았다.
 - computing에서 test_finn.py와 test_timeline.py 21개 통과. 별도 폴더에 app.py만 복사해 로컬 Streamlit 서버에서 초기 화면 10,901점 확인. AppTest로 분석 6화면, 3·30·91일 샘플 파싱, 첫 경로 모델 결과 13구간 확인. 실시간 API, 지도 타일의 브라우저 렌더링, 배포 화면은 미확인.
+
+### REQ-2026-12-13-100 — Finn의 동대문디자인플라자 정기 방문
+
+- REQ-099 단일 파일 유지. tools/finn_routes.py에 6호선을 추가하고 tools/finn.py에서 9·10·11월 6·4·6일에 기존 외출 후 DDP 일정을 넣었다. 합정에서 응암으로 우회하지 않도록 선로를 확인했다. 2호선 6회, 6호선과 도보 4회, 신당 환승 3회, 도로 기반 버스 모사 2회, 자전거 1회다.
+- sample_data/finn.zip 및 app.py 내장 자료를 갱신했다. 변경일 16일, 총 26,105점. test_finn.py에 DDP 방문 검사를 추가했다. 재생성 일치, computing 테스트 22개 통과. 별도 폴더에서 Streamlit 서버 시작 및 외부 조회를 끈 AppTest 확인. 전체 기간 기본 설정 장소 1 → 장소 14는 아현역 부근 9회(중앙값 36.1분), 신당역 부근 7회(48.6분)로 묶였다. 실제 교통 통계가 아니며 카카오 응답·배포 화면은 미확인.

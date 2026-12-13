@@ -25,6 +25,7 @@ def build(source, folder):
             pickle.dump(net, f)
 
     save("line2", subway_network(osm, xy, "서울 지하철 2호선:"))
+    save("line6", subway_network(osm, xy, "서울 지하철 6호선:"))
     save("sillim", subway_network(osm, xy, "서울 경전철 신림선:"))
     train = nx.Graph()
     for w in osm["rails"]:

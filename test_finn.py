@@ -60,6 +60,25 @@ class FinnTest(unittest.TestCase):
                     len(set(period_labels(pd.DataFrame(budgets).set_index("날짜"), "월별"))), 3
                 )
 
+    def test_ddp_visits(self):
+        visits = defaultdict(list)
+        rows, _ = app.aggregate_place_visits(self.days, 2, {}, visits=visits)
+        meetings = [
+            (day, key)
+            for day, items in visits.items()
+            for stop, key in items
+            if app.haversine_meters(stop.coordinate, (37.56661, 127.00898)) < 50
+        ]
+        self.assertEqual(len({day for day, _ in meetings}), 16)
+        self.assertEqual([sum(day.month == m for day, _ in meetings) for m in (9, 10, 11)], [6, 4, 6])
+        self.assertEqual(len({key for _, key in meetings}), 1)
+        names = {row["_key"]: row["장소명"] for row in rows}
+        trips, _ = summarize(self.days, visits, names, 20)
+        inbound = [t for t in trips if t["도착지"] == names[meetings[0][1]]]
+        self.assertEqual(len(inbound), 16)
+        self.assertEqual(len({t["출발지"] for t in inbound}), 1)
+        self.assertGreaterEqual(len(set(route_labels([t["path"] for t in inbound]))), 2)
+
     def test_commute(self):
         visits = defaultdict(list)
         rows, _ = app.aggregate_place_visits(self.days, 2, {}, visits=visits)

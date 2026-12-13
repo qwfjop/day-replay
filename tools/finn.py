@@ -14,6 +14,16 @@ from make_sample_data import offset, cumulative, KST
 
 # Approximate entrances, not a person's home or actual observations.
 P = {
+    # Snap to the eastbound Line 6 track to avoid an artificial Eungam loop.
+    "hap6": (37.5492052, 126.9134584),
+    "sindang6": (37.56593, 127.01621),
+    "sindang2": (37.56563, 127.01967),
+    "ddp2": (37.56588, 127.00816),
+    "ddp": (37.56661, 127.00898),
+    "park": (37.56788, 127.00935),
+    "market": (37.57024, 127.00579),
+    "stream": (37.56937, 127.00855),
+    "dinner": (37.56740, 127.00745),
     "home": (37.54819, 126.91178),
     "hap": (37.55008, 126.91464),
     "sillim": (37.48424, 126.9297),
@@ -66,6 +76,27 @@ def route(a, b, mode):
     return cumulative(path), np.asarray(path)
 
 
+# Day offset, departure hour, outbound choice, optional stop after the meeting.
+DDP_DAYS = {
+    4: (16, "direct", "park"),
+    5: (15, "bike", None),
+    12: (16, "direct", "market"),
+    18: (18, "walk", None),
+    23: (18, "transfer", None),
+    25: (13, "bus", "stream"),
+    32: (16, "direct", None),
+    38: (18, "walk", "dinner"),
+    40: (14, "direct", None),
+    60: (17, "transfer", None),
+    61: (17, "walk", None),
+    67: (16, "direct", "park"),
+    70: (18, "transfer", None),
+    74: (17, "bus", None),
+    82: (17, "walk", None),
+    89: (17, "direct", "dinner"),
+}
+
+
 class Day:
     def __init__(self, date, start, rng):
         self.date, self.here, self.r = date, start, rng
@@ -87,7 +118,7 @@ class Day:
         self.point(xy)
         while end - self.sec > 540:
             self.sec += self.r.randint(185, 515)
-            if self.r.random() > 0.018:
+            if self.r.random() > 0.018 or self.here == "ddp":
                 self.point(xy, self.r.choice([5, 7, 9]))
         self.sec = end
         self.point(xy)
@@ -96,9 +127,10 @@ class Day:
         dist, path = route(self.here, dest, mode)
         speed = {
             "foot": 1.25,
-            "bus": 5.5,
+            "bus": self.r.uniform(3.6, 4.7) if "ddp" in (self.here, dest) else 5.5,
             "bike": 3.9,
             "line2": 9,
+            "line6": 8,
             "sillim": 7,
             "train": 43,
             "daejeon": 6,
@@ -107,7 +139,7 @@ class Day:
         end = self.sec + duration
         while True:
             step = self.r.randint(45, 175)
-            if mode in ("line2", "sillim", "train") and self.r.random() < 0.29:
+            if mode in ("line2", "line6", "sillim", "train") and self.r.random() < 0.29:
                 step = self.r.randint(185, 440)
             if self.sec + step >= end - 20:
                 break
@@ -135,6 +167,51 @@ class Day:
                     wait = self.r.randint(3, 9) + (7 if self.r.random() < 0.15 else 0)
                 self.stay(wait)
             self.go(b, m)
+
+    def ddp_leg(self, variant, back=False):
+        if variant in ("bike", "bus"):
+            self.go("home" if back else "ddp", variant)
+            return
+        if variant == "direct":
+            legs = [("hap", "foot"), ("ddp2", "line2")]
+        else:
+            legs = [("hap6", "foot"), ("sindang6", "line6")]
+            if variant == "transfer":
+                legs.extend([("sindang2", "foot"), ("ddp2", "line2")])
+        legs.append(("ddp", "foot"))
+        if back:
+            starts = ["home"] + [dest for dest, _ in legs[:-1]]
+            legs = list(reversed([(a, mode) for a, (_, mode) in zip(starts, legs)]))
+        for dest, mode in legs:
+            if mode.startswith("line"):
+                wait = self.r.randint(2, 6)
+                if self.r.random() < 0.2:
+                    wait += self.r.randint(3, 6)
+                self.stay(wait)
+            elif self.here not in ("home", "ddp"):
+                self.stay(1)
+            self.go(dest, mode)
+
+    def ddp_meeting(self, i):
+        hour, outbound, extra = DDP_DAYS[i]
+        departure = hour * 60 + self.r.randint(-12, 18)
+        assert self.here == "home" and departure * 60 - self.sec >= 1200
+        self.stay(departure - self.sec // 60)
+        self.ddp_leg(outbound)
+        self.stay(self.r.randint(71, 132))
+        if extra:
+            self.go(extra)
+            self.stay(self.r.randint(24, 45))
+            self.go("ddp")
+            self.stay(1)
+        self.ddp_leg(
+            (
+                "bike"
+                if outbound == "bike"
+                else self.r.choice(["direct", "direct", "walk", "transfer", "bus"])
+            ),
+            back=True,
+        )
 
     def outing(self, i):
         for j in range(len(OUTINGS[i])):
@@ -193,6 +270,15 @@ def generate(output):
                 day.stay(rng.randint(89, 180))
                 day.outing(outing % len(OUTINGS))
                 outing += 1
+            if i in DDP_DAYS:
+                # Advance the original random stream exactly as before, then replace only the evening.
+                start = day.sec
+                old_rows = day.rows.copy()
+                day.stay((86399 - day.sec) / 60)
+                day.sec = day.last_time = start
+                day.rows = old_rows
+                day.r = Random(20260901 + i)
+                day.ddp_meeting(i)
             day.stay((86399 - day.sec) / 60)
             info = ZipInfo(f"finn_{date.date()}.gpx")
             z.writestr(
