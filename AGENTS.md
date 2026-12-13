@@ -811,3 +811,13 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `show_trips()` 표 맨 앞에 `색` 열을 추가해 `st.column_config.ImageColumn("색", width="small")`로 지도 경로선과 동일한 RGB 원형 도형 표시, 지도 `PathLayer`도 동일 `ROUTE_PALETTE` 공유.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), 6색 PNG 픽셀 RGB 일치 확인, 3개월 샘플 10회 이상 필터 결과 4개 구간(54·52·24·22회) 확인, `AppTest` `page_commute` 예외 0건.
+
+- `REQ-2026-12-13-135` (2026-12-13 KST):
+  - 요청: `이동 경로 지도`의 파란 선(`선택한 이동`) 제거, 출발/도착 원형 마커에 `S`/`E` 라벨 추가, 경로 요약 표의 행을 클릭하면 해당 경로만 필터링, 그리고 `비가 온 날은 더 오래 걸렸을까?`에서 강수일이 3일로만 뜨는 원인 설명 및 개선.
+  - 반영:
+    - `app.py` `show_trips()`에서 파란 `active-path` `PathLayer`와 `지도에서 볼 이동` selectbox 제거.
+    - 출발(초록)·도착(빨강) `ScatterplotLayer` 위에 흰색 굵은 `S`/`E` `TextLayer` 라벨 추가.
+    - 경로 요약 표(`st.dataframe`)에 `on_select=choose_row`, `selection_mode="single-row"`를 연결해 행 클릭 시 `비교할 경로`와 지도가 해당 경로만 보여주도록 연동(해제 시 `전체`로 복귀).
+    - `weather_panel(frame, fallback_frame=None)`의 최소 일수 기준을 3일(전체 날짜 6일)로 완화하고, 단일 경로 선택 시 강수일이 부족하면 해당 `출발지 → 도착지` 전체 구간 기준으로 자동 fallback 비교하도록 개선(`rainfall` timeout도 8초로 여유 확보).
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건.

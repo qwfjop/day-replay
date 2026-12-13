@@ -326,31 +326,50 @@ def weekly_heatmap(intervals, days, names):
 def rainfall(lat,lon,start,end):
     params=urlencode(dict(latitude=lat,longitude=lon,start_date=start,end_date=end,
                           daily="precipitation_sum",timezone="Asia/Seoul"))
-    with urlopen("https://archive-api.open-meteo.com/v1/archive?"+params,timeout=4) as response:
+    with urlopen("https://archive-api.open-meteo.com/v1/archive?"+params,timeout=8) as response:
         data=json.load(response)["daily"]
     return dict(zip(data["time"],data["precipitation_sum"]))
 
 
-def weather_panel(frame):
+def weather_panel(frame, fallback_frame=None):
     with st.expander("비가 온 날은 더 오래 걸렸을까?"):
         st.caption("출발 지역의 일 강수량 기준 · [Open-Meteo](https://open-meteo.com/) · CC BY 4.0")
         if not st.checkbox("출발지 평균 좌표(소수점 한 자리)와 기간을 Open-Meteo로 보내 조회",key="weather-"+dataset_key()):
             return
-        if frame["날짜"].nunique()<10:
-            st.info("서로 다른 날짜가 10일 이상 필요해요.")
-            return
-        daily=frame.groupby("날짜")["소요 시간(분)"].median()
-        lon,lat=np.mean([p[0] for p in frame.path],axis=0).round(1)
+        target_frame = frame
+        used_fallback = False
+        if target_frame["날짜"].nunique() < 6:
+            if fallback_frame is not None and fallback_frame["날짜"].nunique() >= 6:
+                target_frame = fallback_frame
+                used_fallback = True
+            else:
+                st.info("서로 다른 날짜가 6일 이상 필요해요.")
+                return
+        base_frame = fallback_frame if (fallback_frame is not None and len(fallback_frame) > len(target_frame)) else target_frame
+        all_dates = base_frame["날짜"]
+        lon,lat=np.mean([p[0] for p in base_frame.path],axis=0).round(1)
         try:
-            rain=rainfall(float(lat),float(lon),min(daily.index),max(daily.index))
+            rain=rainfall(float(lat),float(lon),min(all_dates),max(all_dates))
         except (OSError,ValueError,KeyError,TypeError,HTTPException):
             st.info("날씨 기록을 가져올 수 없어요. 날짜와 네트워크 연결을 확인해 주세요.")
             return
-        values=pd.Series([rain.get(d.isoformat()) for d in daily.index],index=daily.index,dtype=float)
-        wet,dry=daily[values>=1],daily[values<1]
-        if min(len(wet),len(dry))<5:
-            st.info(f"하루 강수량 1mm 이상 {len(wet)}일, 미만 {len(dry)}일이에요. 각각 5일 이상이면 비교해요.")
+
+        def _split_wet_dry(df):
+            daily = df.groupby("날짜")["소요 시간(분)"].median()
+            values = pd.Series([rain.get(d.isoformat()) for d in daily.index], index=daily.index, dtype=float)
+            return daily[values >= 1], daily[values < 1]
+
+        wet, dry = _split_wet_dry(target_frame)
+        if min(len(wet), len(dry)) < 3 and not used_fallback and fallback_frame is not None and len(fallback_frame) > len(target_frame):
+            fb_wet, fb_dry = _split_wet_dry(fallback_frame)
+            if min(len(fb_wet), len(fb_dry)) >= 3:
+                wet, dry = fb_wet, fb_dry
+                used_fallback = True
+        if min(len(wet), len(dry)) < 3:
+            st.info(f"하루 강수량 1mm 이상 {len(wet)}일, 미만 {len(dry)}일이에요. 각각 3일 이상이면 비교해요.")
             return
+        if used_fallback:
+            st.caption("선택한 경로의 강수일 수가 적어 이 구간 전체 기준으로 비교했어요.")
         st.write(f"일별 소요 시간 중앙값 · 1mm 이상 {len(wet)}일 {wet.median():.1f}분 · 1mm 미만 {len(dry)}일 {dry.median():.1f}분")
 
 
@@ -430,8 +449,16 @@ def show_trips(trips):
         frame = frame[frame["도착지"] == target].reset_index(drop=True)
         threshold = st.slider("같은 경로로 묶을 거리 (m)",100,1500,500,50,help="값이 작을수록 작은 우회도 다른 경로로 구분해요.")
         frame["경로"] = route_labels(frame["path"].tolist(),threshold)
+        pair_frame = frame
         stats = route_stats(frame)
         stats["가까이 지난 역"] = station_hints(frame)
+        selection_key = f"route-choice-{dataset_key()}-{origin}-{target}-{threshold}"
+        table_key = f"route-table-{selection_key}"
+
+        def choose_row():
+            rows = st.session_state[table_key].get("selection", {}).get("rows", [])
+            st.session_state[selection_key] = stats.iloc[rows[0]]["경로"] if rows else "전체"
+
         display_stats = stats.round(1).copy()
         display_stats.insert(
             0,
@@ -444,10 +471,13 @@ def show_trips(trips):
         st.dataframe(
             display_stats,
             hide_index=True,
+            key=table_key,
+            on_select=choose_row,
+            selection_mode="single-row",
             column_config={"색": st.column_config.ImageColumn("색", width="small")},
         )
         st.caption(
-            "표의 색점은 오른쪽 지도의 경로 색과 같아요. 경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요."
+            "표의 행을 누르면 오른쪽 지도에서 해당 경로만 볼 수 있어요. 색점은 지도의 경로 색과 같아요. 경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요."
         )
         reliable = stats[stats["횟수"] >= 5]
         if len(reliable) > 1:
@@ -458,7 +488,6 @@ def show_trips(trips):
                 f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
             )
         compare_alternative(frame,reliable)
-        selection_key = f"route-choice-{dataset_key()}-{origin}-{target}-{threshold}"
         selected = st.selectbox("비교할 경로", ["전체", *stats["경로"]], key=selection_key)
         if selected != "전체":
             frame = frame[frame["경로"] == selected].reset_index(drop=True)
@@ -471,13 +500,8 @@ def show_trips(trips):
         b.metric("중앙값", f"{minutes.median():.1f}분")
         c.metric("최단 ~ 최장", f"{minutes.min():.1f} ~ {minutes.max():.1f}분")
         departure_plan(frame,minutes)
-        weather_panel(frame)
+        weather_panel(frame, pair_frame)
         representative = int((minutes-minutes.median()).abs().idxmin())
-        index = st.selectbox(
-            "지도에서 볼 이동", index=representative, help="처음에는 소요 시간이 중앙값에 가장 가까운 이동을 보여줘요.",
-            options=list(frame.index),
-            format_func=lambda i: f"{frame.at[i, '날짜']} · {frame.at[i, '출발']} → {frame.at[i, '도착']}",
-        )
 
     with right_col:
         st.subheader("이동 경로 지도")
@@ -486,6 +510,10 @@ def show_trips(trips):
             name: ROUTE_PALETTE[i % len(ROUTE_PALETTE)]
             for i, name in enumerate(stats["경로"])
         }
+        endpoint_rows = [
+            {"pos": paths[representative][0], "rgb": [0, 150, 80], "label": "S"},
+            {"pos": paths[representative][-1], "rgb": [220, 60, 40], "label": "E"},
+        ]
         layers = [
             pdk.Layer(
                 "PathLayer",
@@ -496,21 +524,25 @@ def show_trips(trips):
                 width_min_pixels=3,
             ),
             pdk.Layer(
-                "PathLayer",
-                [{"path": paths[index]}], id="active-path",
-                get_path="path",
-                get_color=[37, 99, 235],
-                width_min_pixels=5,
+                "ScatterplotLayer",
+                endpoint_rows,
+                id="endpoints",
+                get_position="pos",
+                get_fill_color="rgb",
+                radius_min_pixels=10,
+                radius_max_pixels=14,
             ),
             pdk.Layer(
-                "ScatterplotLayer",
-                [
-                    {"pos": paths[index][0], "rgb": [0, 150, 80]},
-                    {"pos": paths[index][-1], "rgb": [220, 60, 40]},
-                ],
-                id="endpoints", get_position="pos",
-                get_fill_color="rgb",
-                radius_min_pixels=6,
+                "TextLayer",
+                endpoint_rows,
+                id="endpoint-labels",
+                get_position="pos",
+                get_text="label",
+                get_color=[255, 255, 255, 255],
+                get_size=11,
+                get_alignment_baseline="'center'",
+                get_text_anchor="'middle'",
+                font_weight="bold",
             ),
         ]
         view = pdk.data_utils.compute_view([point for path in paths for point in path], view_proportion=0.88)
@@ -530,7 +562,7 @@ def show_trips(trips):
             height=640, key=map_key, on_select=choose_path, selection_mode="single-object",
         )
         st.caption(
-            "지도의 선을 누르면 해당 경로를 골라 볼 수 있어요. 초록은 출발, 빨강은 도착, 파란 선은 선택한 이동입니다."
+            "표의 행이나 지도의 선을 누르면 해당 경로만 골라 볼 수 있어요. 초록(S)은 출발, 빨강(E)은 도착이에요."
         )
 
     st.bar_chart(frame["출발"].str[:2].value_counts().sort_index(), x_label="출발 시각", y_label="횟수")
