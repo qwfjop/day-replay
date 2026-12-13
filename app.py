@@ -3261,8 +3261,6 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
         else:
             weekly_heatmap(intervals,route_days,names,rows)
             show_budget(budgets)
-            if st.toggle("날짜별 거리와 시간 비교"):
-                show_multiday(route_days,stop_min_minutes)
         return True
     if not rows:
         st.info("체류 시간이 충분한 GPS 기록이 없어요.")
