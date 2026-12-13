@@ -1327,9 +1327,16 @@ def seconds_of_day(timestamp):
     return timestamp.hour * 3600 + timestamp.minute * 60 + timestamp.second
 
 
+def _route_map_version():
+    digest = hashlib.sha1(
+        asset("index.html") + asset("style.css") + asset("app.js")
+    ).hexdigest()[:8]
+    return digest
+
+
 def route_map_component():
     return st.components.v2.component(
-        "day_replay_map",
+        f"day_replay_map_{_route_map_version()}",
         html=asset("index.html").decode("utf-8"),
         css=asset("ol.css").decode("utf-8") + asset("style.css").decode("utf-8"),
         js=asset("ol.js").decode("utf-8") + "\n" + asset("app.js").decode("utf-8"),
@@ -1479,7 +1486,7 @@ def show_map(route_days, day, stats, selection, timeline_items=None):
         focus_key = f"area:{st.session_state.get('area_revision', 0)}"
 
     result = route_map_component()(
-        key="route_map",
+        key=f"route_map_{_route_map_version()}",
         data={
             "dataset": identity, "dayKey": f"{identity}:{day}:{[(stop.start.isoformat(), stop.end.isoformat()) for stop in stops]}",
             "routes": routes, "stops": [stop.coordinate for stop in stops],

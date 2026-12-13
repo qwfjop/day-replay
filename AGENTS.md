@@ -705,3 +705,5 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - `py_compile` 확인 후 `qwfjop/day-replay`의 `main`에 푸시한다.
 
 - `REQ-2026-12-13-107` | 2026-12-13 KST | Unified the vertical `.replay-time` scrubber (custom pointer-drag track with visible `.replay-thumb` indicator, colored activity bands, live `HH:MM` clock, and keyboard arrow support), `.gtl-list` timeline, and OpenLayers `.replay-map` into a single 3-column `day_replay_map` component (`replay_map/index.html`, `replay_map/style.css`, `replay_map/app.js`, re-bundled into `RESOURCES` in `app.py`) so dragging the vertical scrubber or clicking a timeline item directly drives `position(follow)` and moves the OpenLayers cursor dot in real time; removed redundant `timeline_rail_component()`.
+
+- `REQ-2026-12-13-108` | 2026-12-13 KST | Content-hashed `route_map_component()` name (`day_replay_map_<sha1>`) and mount key (`route_map_<sha1>`) in `app.py` so Streamlit's v2 component frontend immediately unmounts any cached old Shadow DOM (with the legacy horizontal scrubber) and mounts the unified 3-column vertical `.replay-time` + `.gtl-list` + OpenLayers `.replay-map` component on hot reload.
