@@ -2517,7 +2517,7 @@ def render_motion(stats):
         )
 
 
-def show_cluster_map(points):
+def show_cluster_map(points, height=520):
     frame = pd.DataFrame(points)
     palette = [
         (37, 99, 235), (217, 119, 6), (16, 185, 129), (168, 85, 247), (225, 29, 72),
@@ -2586,7 +2586,7 @@ def show_cluster_map(points):
 
     view = pdk.data_utils.compute_view(frame[["lon", "lat"]].to_numpy())
     view.zoom = min(view.zoom, 15)
-    st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=360)
+    st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=height)
 
 
 def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings):
@@ -2630,28 +2630,33 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     merged_count = len(clusters)
     st.caption(f"여러 좌표를 묶은 장소 {merged_count}곳 · 전체 {len(rows)}곳")
 
-    st.subheader(f"체류 지점 지도 ({method})")
-    st.markdown(
-        "색상: 군집 구분 · ● 군집(채운 원) · ◌ 노이즈(점선 원)"
-        if method == "HDBSCAN"
-        else "색상: 군집 구분 · ● 핵심점(채운 원) · ○ 경계점(테두리 원) · ◌ 노이즈(점선 원)"
-    )
-    show_cluster_map(cluster_points)
-    st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
-    st.subheader("묶인 장소별 방문 기록")
-    if not clusters:
-        st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
-    for row in clusters:
-        with st.container(border=True):
-            st.text(row["장소명"])
-            if row["지역"]:
-                regions = " · ".join(row["지역"])
-                label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
-                st.caption(f"{label} · {regions}")
-            st.write(
-                f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
-                f"중복을 뺀 표본 {row['체류 좌표 수']}개"
-            )
+    list_col, map_col = st.columns([1.0, 1.35], gap="medium")
+    with list_col:
+        st.subheader("묶인 장소별 방문 기록")
+        if not clusters:
+            st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
+        else:
+            with st.container(height=540, border=False):
+                for row in clusters:
+                    with st.container(border=True):
+                        st.text(row["장소명"])
+                        if row["지역"]:
+                            regions = " · ".join(row["지역"])
+                            label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
+                            st.caption(f"{label} · {regions}")
+                        st.write(
+                            f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
+                            f"중복을 뺀 표본 {row['체류 좌표 수']}개"
+                        )
+    with map_col:
+        st.subheader(f"체류 지점 지도 ({method})")
+        st.markdown(
+            "색상: 군집 구분 · ● 군집(채운 원) · ◌ 노이즈(점선 원)"
+            if method == "HDBSCAN"
+            else "색상: 군집 구분 · ● 핵심점(채운 원) · ○ 경계점(테두리 원) · ◌ 노이즈(점선 원)"
+        )
+        show_cluster_map(cluster_points, height=520)
+        st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
 
     top_visited = rows[0]
     top_stay = max(rows, key=lambda row: (row["총 체류 시간 (분)"], row["방문 횟수"]))
