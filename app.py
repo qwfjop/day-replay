@@ -801,18 +801,6 @@ def show_budget(budgets):
     groups = period_labels(frame, unit)
     totals = frame.drop(columns="places").groupby(groups).sum()
     st.bar_chart(totals / 60, stack=True, y_label="시간")
-    st.caption("선택한 기간 내 기록이 있는 날짜만 합산해요. 표의 단위는 시간이에요.")
-    places = pd.DataFrame(list(frame["places"]), index=frame.index).fillna(0) / 3600
-    if not places.empty:
-        st.dataframe(places.groupby(groups).sum().T.round(2), width="stretch")
-    comparison = (
-        frame.drop(columns="places")
-        .groupby(["주말" if d.weekday() >= 5 else "평일" for d in frame.index])
-        .mean()
-        / 60
-    )
-    st.write("하루 평균 시간")
-    st.dataframe(comparison.round(2))
     day = st.selectbox("하루 자세히 보기", list(frame.index))
     row = frame.loc[day]
     for col, label in zip(st.columns(3), ("체류", "이동 추정", "기록 부족")):

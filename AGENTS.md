@@ -954,3 +954,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: `이동 경로 비교` 표에 `평균(분)`을 추가하고 `최단(분)`·`최장(분)`을 분리해 표시하며, 요약 문구를 `평균적으로 제일 빨리 가는 경로는 경로 A(몇 분)이에요.`로 간결하게 변경.
   - 반영: `app.py` `route_stats()`에 `평균(분)`, `최단(분)`, `최장(분)` 추가, `show_trips()` 표 열 구성 및 평균 기준 요약 문구 변경, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 표 열 확인.
+
+- `REQ-2026-12-13-153` (2026-12-13 KST):
+  - 요청: `시간 분석`에서 날짜×장소 거대 매트릭스 표와 `하루 평균 시간` 표 삭제.
+  - 반영: `app.py` `show_budget()`에서 해당 캡션 및 표 2개 삭제, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건.
