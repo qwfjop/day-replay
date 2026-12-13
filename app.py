@@ -794,7 +794,7 @@ def show_trips(trips):
             column_config={"색": st.column_config.ImageColumn("색", width="small")},
         )
         st.caption(
-            "표의 행을 누르면 오른쪽 지도에서 해당 경로만 볼 수 있어요. 색점은 지도의 경로 색과 같아요."
+            "표의 체크박스를 누르면 오른쪽 지도에서 해당 경로만 볼 수 있어요. 색점은 지도의 경로 색과 같아요."
         )
         reliable = stats[stats["횟수"] >= 5]
         if len(reliable) > 1:
@@ -882,7 +882,7 @@ def show_trips(trips):
             height=640, key=map_key, on_select=choose_path, selection_mode="single-object",
         )
         st.caption(
-            "표의 행이나 지도의 선을 누르면 해당 경로만 골라 볼 수 있어요. 초록(S)은 출발, 빨강(E)은 도착이에요."
+            "표의 체크박스나 지도의 선을 누르면 해당 경로만 골라 볼 수 있어요. 초록(S)은 출발, 빨강(E)은 도착이에요."
         )
 
     compare_alternative(pair_frame, reliable)
