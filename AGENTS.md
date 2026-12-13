@@ -27,7 +27,7 @@
 
 이 폴더에서 `streamlit run app.py`로 실행한다(`base` 또는 `computing` Conda 환경 모두 동작). 필요한 경우 `python -m pip install -r requirements.txt`로 의존성을 설치한다. 홈에서 Finn의 91일(2026-09-01~11-30) **샘플 기록**을 바로 보거나 **내 위치 기록 올리기**를 선택한다. 앱의 안내와 분석 화면은 한국어로 제공한다. 배포 화면 확인, 보고서 작성, eTL 제출은 별도 작업으로 남아 있다.
 
-지도와 타임라인은 선택한 날의 체류지를, 생활 패턴 요약·방문 장소와 군집 분석·반복 이동과 통학 경로·시간 사용 분석은 선택 기간의 군집 대표 좌표를 조회한다. 카카오 키가 있으면 카카오가 기본이며 업로드 파일은 동의를 받는다. 기존 OSM 선택지도 유지한다. 체류 구간당 최대 5개 GPS 표본을 뽑고 DBSCAN 기본 반경은 25m다. 실행·제출 시 mobility.py, sample_month.py, sample_data/finn.zip과 sample_data/stations.json을 포함한다. 기존 GPX 3개는 회귀 테스트용이다.
+지도와 타임라인은 선택한 날의 체류지를, 생활 패턴 요약·방문 장소와 군집 분석·반복 이동과 통학 경로·시간 사용 분석은 선택 기간의 군집 대표 좌표를 조회한다. 카카오 키가 있으면 카카오가 기본이며 업로드 파일은 동의를 받는다. 기존 OSM 선택지도 유지한다. 체류 구간당 최대 5개 GPS 표본을 뽑고 DBSCAN 기본 반경은 25m다. 실행·제출 시 mobility.py, sample_month.py, sample_data/finn.zip과 sample_data/stations.json을 포함한다. 기존 GPX 3개도 실행에 필요하다. 왼쪽 메뉴에서 기본 3일, 11월 한 달, Finn의 석 달을 전환하고 샘플 장소명 자동 조회를 끌 수 있다.
 
 이 Mac의 로컬 Nominatim 런타임과 한국 지도 데이터는 과제 폴더의 숨김 디렉터리 `.nominatim/`에 둔다. 로컬 검증에만 쓰므로 과제 ZIP과 배포 소스에서 제외한다. 재실행이 필요하면 과제 폴더에서 `sh .nominatim/start-day-replay.sh`를 실행하고 [로컬 Day Replay](http://127.0.0.1:8502)를 연다. PostgreSQL은 Unix 소켓, 역지오코딩 API와 이 Streamlit 인스턴스는 각각 루프백 8088과 8502에서 동작한다.
 
@@ -651,3 +651,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - tools/extract_osm.py로 한국 OSM PBF를 JSON으로 변환하고 tools/finn_routes.py에 JSON과 임시 폴더를 넘긴 뒤 tools/finn.py에 같은 폴더와 sample_data/finn.zip을 넘긴다. 네트워크 파일은 직접 만든 로컬 파일만 사용한다. 고정 시드 20260901. 도로·역·선로는 [OpenStreetMap 기여자](https://www.openstreetmap.org/copyright) 자료(ODbL)다. [서울대 건물 코드](https://eng.snu.ac.kr/communication/notice/notice?bbsidx=1384&fileidx=1615&md=preview#page=18)를 참고했다. 30동 등 일부 건물은 근사 위치다. 셔틀·철도는 합성 경로이며 실제 운행 기록이 아니다.
 - app.py, mobility.py에서 체류와 이동을 분리하고 20분 미만 경유지 연결, 32점 거리 재표본화와 계층 군집 비교를 추가했다. 경로별 역 이름은 별도 역 위치와 관측점 사이 거리로 추정한다. 카카오 조회와 분리된다.
 - computing 환경 test_finn 및 test_timeline 20개 통과. 외부 조회를 끈 AppTest로 분석 6화면 및 월별 전환 확인. 기본 아침 구간의 관악산역 인근 18건 중앙값 64.5분, 서울대입구역 인근 14건 56.4분. 실제 카카오 응답, 배포 브라우저, eTL 제출은 확인하지 않았다.
+
+### REQ-2026-12-13-097 — UI 확인용 샘플 선택과 조회 중지
+
+- REQ-096 후속. b1a4d8b의 Finn, 8f28bcc의 11월 생성기, 기존 12월 GPX 3개를 app.py와 sample_month.py에서 선택한다. 기본 3일, 자동 조회 기본 켜짐. 전환 시 이전 작업을 취소하고 날짜와 지도 상태를 구분한다.
+- test_finn.py에 전환·조회 설정 유지·업로드 화면 복귀 검사를 추가했다. computing에서 21개 통과. 스레드를 모의 처리한 2분·25m DBSCAN 조회 대기열은 각각 3일 15개, 11월 15개, Finn 49개였다. 실제 API와 배포 화면은 확인하지 않았다.

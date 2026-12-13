@@ -31,7 +31,7 @@ import streamlit as st
 
 from sklearn.cluster import DBSCAN, HDBSCAN
 from collections import Counter, defaultdict
-from sample_month import month
+from sample_month import finn, november
 from mobility import show_overview, MAX_GAP, summarize, show_trips, show_budget
 from transport_model import load_metrics, predict_windows
 
@@ -694,8 +694,37 @@ def export_gpx(segments):
 SAMPLE_DIR = Path(__file__).with_name("sample_data")
 
 
-def sample_uploads():
-    return month(SAMPLE_DIR)
+SAMPLES = {
+    "short": "3일 · 12월 8~10일",
+    "month": "1개월 · 11월",
+    "finn": "3개월 · Finn의 9~11월",
+}
+
+
+def sample_uploads(sample="finn"):
+    if sample == "short":
+        return [(path.name, path.read_bytes()) for path in sorted(SAMPLE_DIR.glob("day_replay_sample_*.gpx"))]
+    return {"month": november, "finn": finn}[sample](SAMPLE_DIR)
+
+
+def cancel_lookup():
+    job = st.session_state.pop("geocode_job", None)
+    if job:
+        job.cancel.set()
+
+
+def activate_sample(sample):
+    cancel_lookup()
+    segments, errors = load_day(sample_uploads(sample))
+    st.session_state.update(active_source="sample", active_sample=sample,
+                            active_segments=segments, active_errors=errors)
+    st.session_state.pop("upload_signature", None)
+    clear_date_selection()
+
+
+def return_to_sample():
+    st.session_state["home_source"] = "sample"
+    activate_sample(st.session_state["active_sample"])
 
 
 def upload_bytes(upload):
@@ -708,16 +737,14 @@ def format_minutes(seconds):
 
 def ensure_data_loaded():
     if "active_segments" not in st.session_state:
-        segments, errors = load_day(sample_uploads())
-        st.session_state["active_source"] = "sample"
-        st.session_state["active_segments"] = segments
-        st.session_state["active_errors"] = errors
+        activate_sample("short")
+    st.session_state.setdefault("active_sample", "finn")
     st.session_state.setdefault("stop_min_minutes", 2)
 
 
 def active_dataset_label():
     if st.session_state["active_source"] == "sample":
-        return "샘플 기록 (Finn · 9월~11월)"
+        return "샘플 · " + SAMPLES[st.session_state["active_sample"]]
     return f"업로드한 파일 {len(st.session_state['upload_signature'])}개"
 
 
@@ -731,7 +758,7 @@ def get_sorted_days(route_days):
 
 def dataset_key():
     signature = st.session_state.get("upload_signature")
-    return hashlib.sha256(repr(signature).encode()).hexdigest() if signature else "sample"
+    return hashlib.sha256(repr(signature).encode()).hexdigest() if signature else st.session_state["active_sample"]
 
 
 def timeline_selection_key(day):
@@ -895,7 +922,7 @@ def render_kpis(stats, *, compact=False):
 
 
 def clear_date_selection():
-    for key in ("calendar_day", "calendar_year", "calendar_month", "calendar_date"):
+    for key in ("calendar_day", "calendar_year", "calendar_month", "calendar_date", "area_requested_day", "show_undated", "clear_timeline_selection"):
         st.session_state.pop(key, None)
 
 
@@ -1029,27 +1056,26 @@ def page_home():
 
     with st.container(border=True):
         st.markdown("### 분석할 기록 선택")
-        source_labels = {"sample": "샘플 기록 사용 (Finn의 9~11월 · 불규칙한 GPS 기록)", "upload": "내 위치 기록 올리기"}
+        source_labels = {"sample": "샘플 기록 사용", "upload": "내 위치 기록 올리기"}
         choice = st.radio(
             "기록 선택",
             list(source_labels),
             index=0 if st.session_state["active_source"] == "sample" else 1,
             format_func=source_labels.__getitem__,
+            key="home_source",
             horizontal=True,
             label_visibility="collapsed",
         )
         if choice == "sample":
             if st.session_state["active_source"] != "sample":
-                segments, errors = load_day(sample_uploads())
-                st.session_state["active_source"] = "sample"
-                st.session_state["active_segments"] = segments
-                st.session_state["active_errors"] = errors
-                clear_date_selection()
-                st.session_state.pop("upload_signature", None)
-            st.caption(
-                "합정동에 사는 서울대생 Finn의 91일을 가상으로 만들었어요. "
-                "서울대입구역과 관악산역 중 어디를 거쳐 가면 통학 시간이 더 일정할까요? 9월부터 11월까지의 기록을 비교해 보세요."
-            )
+                activate_sample(st.session_state["active_sample"])
+                st.rerun()
+            st.caption({
+                "short": "짧은 경로와 이동수단을 확인하기 좋은 촘촘한 기록이에요.",
+                "month": "11월 한 달 동안 서울을 오간 불규칙한 GPS 기록이에요.",
+                "finn": "합정동에 사는 서울대생 Finn의 91일이에요. 서울대입구역과 관악산역 중 어디를 거쳐 가면 통학 시간이 더 일정할까요?",
+            }[st.session_state["active_sample"]])
+            st.caption("왼쪽 메뉴에서 샘플을 바꾸거나 장소명 자동 조회를 끌 수 있어요.")
         else:
             st.caption(
                 "업로드한 파일은 현재 세션의 임시 메모리에서 처리하며 디스크에 저장하지 않습니다. "
@@ -1060,20 +1086,15 @@ def page_home():
                 files = [upload_bytes(upload) for upload in uploads]
                 signature = tuple((name, hashlib.sha256(data).digest()) for name, data in files)
                 if st.session_state.get("upload_signature") != signature:
+                    cancel_lookup()
                     segments, errors = load_day(files)
                     st.session_state["upload_signature"] = signature
                     st.session_state["active_source"] = "upload"
                     st.session_state["active_segments"] = segments
                     st.session_state["active_errors"] = errors
                     clear_date_selection()
-            if st.button("샘플 기록으로 돌아가기"):
-                segments, errors = load_day(sample_uploads())
-                st.session_state["active_source"] = "sample"
-                st.session_state["active_segments"] = segments
-                st.session_state["active_errors"] = errors
-                st.session_state.pop("upload_signature", None)
-                clear_date_selection()
-                st.rerun()
+                    st.rerun()
+            st.button("샘플 기록으로 돌아가기", on_click=return_to_sample)
 
         segs = st.session_state["active_segments"]
         n_days = len(split_route(segs))
@@ -1372,6 +1393,8 @@ def use_kakao():
 
 def resolve_geocode_provider():
     source = st.session_state["active_source"]
+    if source == "sample" and not st.session_state.get("sample_lookup", True):
+        return None, "", False, "", "장소명 조회가 꺼져 있어요. 왼쪽 메뉴에서 다시 켤 수 있어요."
     endpoint = local_nominatim_endpoint()
     sample = source == "sample"
     # 사이드바에서 카카오맵을 고르면 샘플은 바로, 업로드 기록은 조회를 켰을 때 카카오맵으로 찾는다.
@@ -2140,6 +2163,17 @@ def main():
             ],
         }
     )
+    if st.session_state["active_source"] == "sample":
+        sample = st.sidebar.selectbox("샘플 기록", list(SAMPLES),
+            index=list(SAMPLES).index(st.session_state["active_sample"]),
+            format_func=SAMPLES.__getitem__, key="sample_picker")
+        if sample != st.session_state["active_sample"]:
+            activate_sample(sample)
+        enabled = st.sidebar.toggle("샘플 장소명 자동 조회", value=st.session_state.get("sample_lookup", True),
+            key="sample_lookup_toggle", help="끄면 카카오와 Nominatim에 새 장소 조회를 보내지 않아요.")
+        st.session_state["sample_lookup"] = enabled
+        if not enabled:
+            cancel_lookup()
     st.sidebar.caption(f"현재 기록 · {active_dataset_label()}")
     if kakao_api_key():
         st.sidebar.radio(

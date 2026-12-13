@@ -70,3 +70,21 @@ class FinnTest(unittest.TestCase):
         frame["경로"] = route_labels(frame.path.tolist())
         self.assertEqual(set(station_hints(frame)), {"관악산역", "서울대입구역"})
         self.assertGreaterEqual(frame["경로"].value_counts().min(), 10)
+
+
+class SamplePickerTest(unittest.TestCase):
+    def test_switch_samples_without_lookups(self):
+        from streamlit.testing.v1 import AppTest
+
+        ui = AppTest.from_file(app.__file__, default_timeout=25).run()
+        self.assertEqual(ui.session_state["active_sample"], "short")
+        ui.toggle(key="sample_lookup_toggle").set_value(False).run()
+        for sample, count in [("month", 30), ("finn", 91), ("short", 3)]:
+            ui.selectbox(key="sample_picker").set_value(sample).run()
+            self.assertFalse(ui.exception)
+            self.assertFalse(ui.session_state["sample_lookup"])
+            self.assertEqual(len(app.split_route(ui.session_state["active_segments"])), count)
+        ui.radio(key="home_source").set_value("upload").run()
+        ui.button[0].click().run()
+        self.assertEqual(ui.session_state["home_source"], "sample")
+        self.assertFalse(ui.exception)
