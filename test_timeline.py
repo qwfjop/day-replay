@@ -6,7 +6,6 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from app import (
-    SAMPLE_DIR,
     GeocodeJob,
     aggregate_place_visits,
     analyze_day,
@@ -129,7 +128,7 @@ class TimelineTests(unittest.TestCase):
         self.assertAlmostEqual(dist, 1000.0, delta=15.0)
 
     def test_demo_multiday_analytics_stops_and_exports(self):
-        segments, errors = load_day([(path.name, path.read_bytes()) for path in sorted(SAMPLE_DIR.glob("*.gpx"))])
+        segments, errors = load_day(sample_uploads("short"))
         self.assertEqual(errors, [])
         total_points = sum(len(seg) for seg in segments)
         self.assertGreaterEqual(total_points, 10000)
@@ -244,7 +243,7 @@ class TimelineTests(unittest.TestCase):
         self.assertNotEqual(coord_key((37.5811, 126.9781)), coord_key((37.5826, 126.9830)))
 
     def test_aggregate_place_visits_ranks_by_visits_then_stay_time(self):
-        segments, _ = load_day([(path.name, path.read_bytes()) for path in sorted(SAMPLE_DIR.glob("*.gpx"))])
+        segments, _ = load_day(sample_uploads("short"))
         route_days = split_route(segments)
         # 사흘 동안 집에 머문 좌표 세 곳은 DBSCAN 최소 점 수(3)를 채워 한 장소로 묶인다.
         stops = {d: detect_stops(route_days[date(2026, 12, d)], min_duration_s=120.0) for d in (8, 9, 10)}

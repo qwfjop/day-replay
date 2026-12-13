@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 import app
-from mobility import summarize, route_labels, station_hints, period_labels
+from app import summarize, route_labels, station_hints, period_labels
 
 
 class FinnTest(unittest.TestCase):
@@ -24,7 +24,7 @@ class FinnTest(unittest.TestCase):
         self.assertTrue(25000 <= len(points) <= 35000)
         self.assertTrue(all(p.kind == "path" for p in points))
         self.assertTrue(all(a.timestamp < b.timestamp for a, b in zip(points, points[1:])))
-        self.assertLess((app.SAMPLE_DIR / "finn.zip").stat().st_size, 3_000_000)
+        self.assertLess(len(app.asset("finn.zip")), 3_000_000)
         self.assertEqual(
             sum(any(p.coordinate[0] < 37 for s in day for p in s) for day in self.days.values()), 4
         )
