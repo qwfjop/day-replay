@@ -742,6 +742,8 @@ def show_trips(trips):
         st.info("비교할 이동이 없어요. 체류 시간이나 군집 범위를 조절해 보세요.")
         return
     frame = pd.DataFrame(trips)
+    all_trip_dates = frame["날짜"].dropna()
+    span_days = (all_trip_dates.max() - all_trip_dates.min()).days + 1 if len(all_trip_dates) else 0
     pair_counts = frame.groupby(["출발지", "도착지"])["소요 시간(분)"].transform("size")
     sufficient = frame[pair_counts >= MIN_COMPARABLE_TRIPS]
     if len(sufficient):
@@ -814,7 +816,10 @@ def show_trips(trips):
                 st.rerun()
         minutes = frame["소요 시간(분)"]
         scope_label = f"{origin} → {target} 전체 이동" if selected == "전체" else selected
-        st.caption(f"{scope_label}({len(frame)}회)에서 총 {minutes.sum()/60:.1f}시간을 보냈어요.")
+        if span_days > 0:
+            st.caption(f"{scope_label}({len(frame)}회)에서 총 {span_days}일의 조회 기간 동안 {minutes.sum()/60:.1f}시간을 보냈어요.")
+        else:
+            st.caption(f"{scope_label}({len(frame)}회)에서 총 {minutes.sum()/60:.1f}시간을 보냈어요.")
         representative = int((minutes-minutes.median()).abs().idxmin())
 
     with right_col:
