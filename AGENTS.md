@@ -698,3 +698,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 사용자가 **방문 장소와 군집 분석** 지도에서 군집은 색으로 구분하고, 핵심점은 색이 채워진 원, 경계점은 테두리만 있는 원, 노이즈는 점선 원으로 표시하도록 요청했다.
 - `app.py`의 `aggregate_place_visits`에서 각 체류 지점에 `role`(`core`/`border`/`noise`)을 기록하고, `show_cluster_map`에서 10색 군집 팔레트로 다각형 테두리와 점 색상을 맞췄다. 핵심점은 채운 원(`ScatterplotLayer`, `filled=True`), 경계점은 테두리 원(`ScatterplotLayer`, `filled=False, stroked=True`), 노이즈는 SVG 점선 원(`IconLayer`, `stroke-dasharray`)으로 렌더링하고 범례를 갱신했다.
 - `computing` 환경에서 `py_compile`, `show_cluster_map` 레이어 JSON 검증, `unittest -v test_timeline.py test_finn.py`(23/23 통과)를 확인하고 `qwfjop/day-replay`의 `main`에 푸시한다.
+
+### REQ-2026-12-13-106 — 타임라인 체류 배지 빨간 원 배경 제거
+
+- REQ-2026-12-13-104의 후속 요청으로, `app.py`의 `.gtl-item.is-stop .gtl-badge`에서 빨간 원 배경과 그림자를 제거해 아이콘만 깔끔하게 표시하도록 수정했다.
+- `py_compile` 확인 후 `qwfjop/day-replay`의 `main`에 푸시한다.

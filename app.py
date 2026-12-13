@@ -1496,10 +1496,8 @@ def timeline_rail_component():
           min-height: 50px;
         }
         .gtl-item.is-stop .gtl-badge {
-          width: 28px; height: 28px; border-radius: 50%;
           display: flex; align-items: center; justify-content: center;
-          font-size: 14px; background: #ea4335; color: #fff;
-          box-shadow: 0 1px 2px rgba(0,0,0,0.18);
+          font-size: 18px; background: transparent; border: none; box-shadow: none;
         }
         .gtl-item.is-move .gtl-rail { min-height: 40px; }
         .gtl-item.is-move .gtl-badge {
