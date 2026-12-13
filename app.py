@@ -37,7 +37,7 @@ from resources import RESOURCES
 
 from sklearn.cluster import DBSCAN, HDBSCAN
 from collections import Counter, defaultdict
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from functools import lru_cache
 import lzma
 import numpy as np
@@ -451,7 +451,8 @@ def show_trips(trips):
             pdk.Deck(
                 layers=layers,
                 initial_view_state=view,
-                map_style="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
+                map_style=basemap_style_url(),
+                map_provider="mapbox",
             ),
             height=640, key=map_key, on_select=choose_path, selection_mode="single-object",
         )
@@ -1474,26 +1475,42 @@ def seconds_of_day(timestamp):
 
 
 def _route_map_version():
-    digest = hashlib.sha1(
-        asset("index.html") + asset("style.css") + asset("app.js")
-    ).hexdigest()[:8]
-    return digest
+    return "neutrino-v1"
+
+
+def basemap_style():
+    return json.loads(asset("neutrino.json"))
+
+
+def basemap_style_url():
+    return "data:application/json;base64," + b64encode(asset("neutrino.json")).decode("ascii")
 
 
 def route_map_component():
-    return st.components.v2.component(
-        f"day_replay_map_{_route_map_version()}",
-        html=asset("index.html").decode("utf-8"),
-        css=asset("ol.css").decode("utf-8") + asset("style.css").decode("utf-8") + "\n.replay-base { filter: none; }",
-        js=asset("ol.js").decode("utf-8") + "\n" + asset("app.js").decode("utf-8").replace(
-            "new ol.source.OSM()",
-            """new ol.source.XYZ({
-              url: 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-              maxZoom: 20,
-              attributions: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
-            })""",
-        ),
+    timeline_js = asset("app.js").decode("utf-8")
+    timeline_js = timeline_js.replace(
+        'new ol.layer.Tile({className: "replay-base", source: new ol.source.OSM()})',
+        "basemap",
+    ).replace(
+        "const map = new ol.Map(",
+        """const basemap = new ol.layer.Group();
+  olms.apply(basemap, """ + json.dumps(basemap_style(), separators=(",", ":")) + """).catch(error => {
+    console.error("Could not load VersaTiles Neutrino", error);
+    basemap.getLayers().clear();
+    basemap.getLayers().push(new ol.layer.Tile({source: new ol.source.OSM()}));
+  });
+  const map = new ol.Map(""",
     )
+    adapter_js = (
+        "const olms = (() => { const globalThis = {ol};\n"
+        + asset("olms.js").decode("utf-8")
+        + "\nreturn globalThis.olms; })();"
+    )
+    js = "\n".join([asset("ol.js").decode("utf-8"), adapter_js, timeline_js])
+    html = asset("index.html").decode("utf-8")
+    css = asset("ol.css").decode("utf-8") + asset("style.css").decode("utf-8")
+    digest = hashlib.sha1((html + css + js).encode()).hexdigest()[:8]
+    return st.components.v2.component(f"day_replay_map_{digest}", html=html, css=css, js=js)
 
 
 def month_bar_data(route_days, active_day):
@@ -2852,7 +2869,8 @@ def show_cluster_map(points, height=780, cluster_names=None, selected_cluster=No
         pdk.Deck(
             layers=layers,
             initial_view_state=view,
-            map_style="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
+            map_style=basemap_style_url(),
+            map_provider="mapbox",
             tooltip={
                 "html": "<b>{place_label}</b><br/>{role_label}",
                 "style": {

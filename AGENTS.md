@@ -748,3 +748,7 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 ### REQ-2026-12-13-123 — 지도의 배경과 재방문 기준
 - 지도와 타임라인의 OpenLayers 배경을 방문 장소와 같은 CARTO Positron 계열로 맞췄다.
 - 군집 방문은 기록 전체를 시간순으로 처리한다. 날짜 변경이나 미분류 체류는 군집을 바꾸지 않으며 다른 군집에 들른 뒤 돌아올 때 새 방문으로 센다.
+
+### REQ-2026-12-13-124 — VersaTiles Neutrino
+- 지도와 타임라인, 방문 장소, 이동 경로 비교에 VersaTiles Neutrino(현행 별칭 Muted)를 적용했다. 세 화면이 resources.py의 동일한 스타일을 불러온다.
+- OpenLayers용 스타일 어댑터와 라이선스를 resources.py에 포함했다. 타임라인의 스타일 로딩이 실패하면 OSM 기본 타일을 표시한다.
