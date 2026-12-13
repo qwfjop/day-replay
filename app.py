@@ -1472,7 +1472,7 @@ def ensure_data_loaded():
     st.session_state.setdefault("active_sample", "finn")
     if st.session_state["active_sample"] not in SAMPLES:
         st.session_state["active_sample"] = "finn"
-    st.session_state.setdefault("stop_min_minutes", 2)
+    st.session_state.setdefault("stop_min_minutes", 10)
 
 
 def active_dataset_label():
@@ -1882,7 +1882,7 @@ def render_analysis_controls(show_day_picker=True, *, stacked=False):
             day, stop_col = dates[0], st.container()
         with stop_col:
             stop_min_minutes = st.slider(
-                "최소 체류 시간 (분)", 1, 10, st.session_state["stop_min_minutes"], 1,
+                "최소 체류 시간 (분)", 5, 30, int(max(5, min(30, st.session_state["stop_min_minutes"]))), 1,
                 help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
             )
             st.session_state["stop_min_minutes"] = stop_min_minutes
@@ -2667,7 +2667,7 @@ def page_map_timeline():
         with top_cfg:
             with st.popover("⚙️"):
                 stop_min_minutes = st.slider(
-                    "최소 체류 시간 (분)", 1, 10, st.session_state["stop_min_minutes"], 1,
+                    "최소 체류 시간 (분)", 5, 30, int(max(5, min(30, st.session_state["stop_min_minutes"]))), 1,
                     help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
                 )
                 st.session_state["stop_min_minutes"] = stop_min_minutes
@@ -2998,7 +2998,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     )
     clusters = [row for row in rows if isinstance(row["_key"], int)]
     merged_count = len(clusters)
-    st.caption(f"여러 좌표를 묶은 장소 {merged_count}곳 · 전체 {len(rows)}곳")
+    st.caption(f"클러스터 {merged_count}곳 · 전체 {len(rows)}곳")
 
     list_col, map_col = st.columns([1.0, 1.35], gap="medium")
     with list_col:
@@ -3060,20 +3060,25 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     )
     st.altair_chart(chart, width="stretch")
 
-    headers = ("순위", "장소명", "방문 횟수", "총 체류 시간 (분)", "평균 체류 (분)", "방문 일수", "최근 방문일")
-    table_rows = ["<thead><tr>" + "".join(f"<th>{title}</th>" for title in headers) + "</tr></thead>"]
-    table_rows.append("<tbody>")
-    for rank, row in enumerate(rows, start=1):
-        name = escape(row["장소명"])
-        url = escape(row["지도 링크"], quote=True)
-        link = f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a>'
-        values = (
-            rank, link, row["방문 횟수"], f"{row['총 체류 시간 (분)']:.1f}",
-            f"{row['평균 체류 (분)']:.1f}", row["방문 일수"], escape(row["최근 방문일"]),
-        )
-        table_rows.append("<tr>" + "".join(f"<td>{value}</td>" for value in values) + "</tr>")
-    table_rows.append("</tbody>")
-    st.html("<table>" + "".join(table_rows) + "</table>")
+    rank_df = pd.DataFrame(
+        {
+            "순위": rank,
+            "장소명": row["장소명"],
+            "방문 횟수": row["방문 횟수"],
+            "총 체류 시간 (분)": round(row["총 체류 시간 (분)"], 1),
+            "평균 체류 (분)": round(row["평균 체류 (분)"], 1),
+            "방문 일수": row["방문 일수"],
+            "최근 방문일": row["최근 방문일"],
+            "지도": row["지도 링크"],
+        }
+        for rank, row in enumerate(rows, start=1)
+    )
+    st.dataframe(
+        rank_df,
+        hide_index=True,
+        width="stretch",
+        column_config={"지도": st.column_config.LinkColumn("지도", display_text="열기")},
+    )
     if unresolved_count:
         st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건도 좌표로 묶었어요.")
     return True
@@ -3140,27 +3145,32 @@ def _render_visited_places_summary(rows, unresolved_count):
     )
     st.altair_chart(chart, width="stretch")
 
-    headers = ("순위", "장소명", "방문 횟수", "총 체류 시간 (분)", "평균 체류 (분)", "방문 일수", "최근 방문일")
-    table_rows = ["<thead><tr>" + "".join(f"<th>{title}</th>" for title in headers) + "</tr></thead>"]
-    table_rows.append("<tbody>")
-    for rank, row in enumerate(rows, start=1):
-        name = escape(row["장소명"])
-        url = escape(row["지도 링크"], quote=True)
-        link = f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a>'
-        values = (
-            rank, link, row["방문 횟수"], f"{row['총 체류 시간 (분)']:.1f}",
-            f"{row['평균 체류 (분)']:.1f}", row["방문 일수"], escape(row["최근 방문일"]),
-        )
-        table_rows.append("<tr>" + "".join(f"<td>{value}</td>" for value in values) + "</tr>")
-    table_rows.append("</tbody>")
-    st.html("<table>" + "".join(table_rows) + "</table>")
+    rank_df = pd.DataFrame(
+        {
+            "순위": rank,
+            "장소명": row["장소명"],
+            "방문 횟수": row["방문 횟수"],
+            "총 체류 시간 (분)": round(row["총 체류 시간 (분)"], 1),
+            "평균 체류 (분)": round(row["평균 체류 (분)"], 1),
+            "방문 일수": row["방문 일수"],
+            "최근 방문일": row["최근 방문일"],
+            "지도": row["지도 링크"],
+        }
+        for rank, row in enumerate(rows, start=1)
+    )
+    st.dataframe(
+        rank_df,
+        hide_index=True,
+        width="stretch",
+        column_config={"지도": st.column_config.LinkColumn("지도", display_text="열기")},
+    )
     if unresolved_count:
         st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건도 좌표로 묶었어요.")
 
 
 def _get_cluster_settings():
     method = st.session_state.setdefault("cluster_method", "DBSCAN")
-    radius = st.session_state.setdefault("cluster_radius_m", 100)
+    radius = st.session_state.setdefault("cluster_radius_m", 2000)
     min_points = st.session_state.setdefault("cluster_min_points", 15)
     return radius, min_points, method
 
@@ -3213,7 +3223,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
     with left_col:
         with st.container(border=True):
             stop_min_minutes = st.slider(
-                "최소 체류 시간 (분)", 1, 10, st.session_state["stop_min_minutes"], 1,
+                "최소 체류 시간 (분)", 5, 30, int(max(5, min(30, st.session_state["stop_min_minutes"]))), 1,
                 help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
             )
             st.session_state["stop_min_minutes"] = stop_min_minutes
@@ -3295,7 +3305,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             st.session_state["visit_scope"] = scope
             selected_cluster = None
             st.session_state["selected_cluster_key"] = None
-        st.caption(f"여러 좌표를 묶은 장소 {len(clusters)}곳 · 전체 {len(rows)}곳")
+        st.caption(f"클러스터 {len(clusters)}곳 · 전체 {len(rows)}곳")
 
         st.subheader("묶인 장소별 방문 기록")
         st.caption("목록이나 지도에서 색이 있는 점 또는 구역을 누르면 방문 날짜와 시간이 나와요.")
@@ -3328,10 +3338,6 @@ def page_visited_places(section="방문 장소와 군집 분석"):
                         st.rerun()
 
     with right_col:
-        role_counts = Counter(p["role"] for p in cluster_points)
-        n_core = role_counts.get("core", 0)
-        n_border = role_counts.get("border", 0)
-        n_noise = role_counts.get("noise", 0)
         map_hdr_left, map_hdr_right = st.columns([3.5, 1.2], vertical_alignment="center")
         with map_hdr_left:
             st.subheader(f"체류 지점 지도 ({method})" if tech else "자주 머문 장소 지도")
@@ -3340,18 +3346,6 @@ def page_visited_places(section="방문 장소와 군집 분석"):
                 if st.button("전체 군집 보기" if tech else "전체 장소 보기", width="stretch"):
                     st.session_state["selected_cluster_key"] = None
                     st.rerun()
-        if tech:
-            st.markdown(
-                f"색상: Cluster 구분 · ● Cluster(채운 원) `{n_core:,}` · ◌ Noise(점선 원) `{n_noise:,}`"
-                if method == "HDBSCAN"
-                else f"색상: Cluster 구분 · ● Core(채운 원) `{n_core:,}` · ○ Border(테두리 원) `{n_border:,}` · ◌ Noise(점선 원) `{n_noise:,}`"
-            )
-        else:
-            st.markdown(
-                f"색상: 장소 구분 · ● 자주 머문 곳(채운 원) `{n_core:,}` · ◌ 가끔 들른 곳(점선 원) `{n_noise:,}`"
-                if method == "HDBSCAN"
-                else f"색상: 장소 구분 · ● 중심 위치(채운 원) `{n_core:,}` · ○ 주변 위치(테두리 원) `{n_border:,}` · ◌ 가끔 들른 곳(점선 원) `{n_noise:,}`"
-            )
         cluster_names = {row["_key"]: row["장소명"] for row in rows if isinstance(row["_key"], int)}
         show_cluster_map(
             cluster_points,
@@ -3490,6 +3484,13 @@ def page_credits():
         - **장소명 조회 (Reverse Geocoding)**: [카카오맵 로컬 API](https://developers.kakao.com/docs/latest/ko/local/dev-guide)
         - **과거 날씨 비교**: [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) (CC BY 4.0)
         - **이동수단 예측 모델 학습 데이터**: [Microsoft GeoLife GPS Trajectories](https://www.microsoft.com/en-us/download/details.aspx?id=52367)
+
+        ### DBSCAN 지도 표기 안내
+        - **색상**: 서로 다른 Cluster 구분
+        - **● Core (채운 원)**: 반경(`eps`) 안에 최소 점 수(`min_samples`) 이상이 모인 중심점
+        - **○ Border (테두리 원)**: `Core`의 반경 안에 속하지만 단독으로 `Core` 조건을 만족하지 않는 경계점
+        - **◌ Noise (점선 원)**: 어느 Cluster에도 속하지 않는 이상치 또는 단발성 체류 지점
+        - **색 테두리 (Convex Hull)**: 같은 Cluster에 속한 점들을 감싼 영역
 
         ### 개인정보 처리 안내
         - 업로드한 GPX·Google 타임라인 JSON 파일은 현재 브라우저 세션의 임시 메모리에서만 처리되며 디스크나 서버 로그에 저장되지 않습니다.
