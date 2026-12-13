@@ -703,20 +703,54 @@ def project(path):
     return (xy - xy[0]) * [111320 * np.cos(np.radians(xy[:, 1].mean())), 111320]
 
 
+def _point_to_polyline_distances(points, polyline):
+    if len(polyline) < 2:
+        return np.linalg.norm(points - polyline[0], axis=1)
+    a = polyline[:-1]
+    b = polyline[1:]
+    ab = b - a
+    ab2 = np.sum(ab * ab, axis=1)
+    ab2_safe = np.where(ab2 > 1e-12, ab2, 1.0)
+    ap = points[:, None, :] - a[None, :, :]
+    t = np.clip(np.sum(ap * ab[None, :, :], axis=2) / ab2_safe[None, :], 0.0, 1.0)
+    proj = a[None, :, :] + t[:, :, None] * ab[None, :, :]
+    return np.linalg.norm(points[:, None, :] - proj, axis=2).min(axis=1)
+
+
 def route_labels(paths, threshold=500):
-    """Compare absolute routes in a common local metric projection."""
+    """Cluster routes by symmetric P75 point-to-polyline cross-track distance."""
     if len(paths) < 2:
         return ["경로 1"] * len(paths)
     ref = paths[0][0]
-    samples = []
-    for path in paths:
-        xy = project([ref, *path])[1:]
-        distances = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
-        grid = np.linspace(0, distances[-1], 32)
-        samples.append(np.concatenate([np.interp(grid, distances, col) for col in xy.T]))
+    n_pts = 64
+    trim = 5  # ~8% at each end so different buildings inside the same origin/dest cluster stay together
+    polys = [project([ref, *path])[1:] for path in paths]
+    query_pts = []
+    for xy in polys:
+        if len(xy) < 2:
+            query_pts.append(np.repeat(xy[:1], n_pts, axis=0))
+            continue
+        distances = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+        if distances[-1] == 0:
+            query_pts.append(np.repeat(xy[:1], n_pts, axis=0))
+            continue
+        grid = np.linspace(0.0, distances[-1], n_pts)
+        query_pts.append(
+            np.column_stack([np.interp(grid, distances, xy[:, 0]), np.interp(grid, distances, xy[:, 1])])
+        )
+    m = len(polys)
+    dist_matrix = np.zeros((m, m), dtype=float)
+    for i in range(m):
+        qi = query_pts[i][trim:-trim]
+        for j in range(i + 1, m):
+            qj = query_pts[j][trim:-trim]
+            d_ij = _point_to_polyline_distances(qi, polys[j])
+            d_ji = _point_to_polyline_distances(qj, polys[i])
+            d = max(float(np.quantile(d_ij, 0.75)), float(np.quantile(d_ji, 0.75)))
+            dist_matrix[i, j] = dist_matrix[j, i] = d
     labels = AgglomerativeClustering(
-        n_clusters=None, linkage="average", distance_threshold=threshold * np.sqrt(32)
-    ).fit_predict(samples)
+        n_clusters=None, metric="precomputed", linkage="complete", distance_threshold=threshold
+    ).fit_predict(dist_matrix)
     order = {k: i for i, (k, _) in enumerate(Counter(labels).most_common(), 1)}
     return [f"경로 {order[k]}" for k in labels]
 
@@ -3554,7 +3588,7 @@ def page_credits():
           - **◌ Noise (점선 원)**: 어느 Cluster에도 속하지 않는 이상치 또는 단발성 체류 지점
           - **색 테두리 (Convex Hull)**: 같은 Cluster에 속한 점들을 감싼 볼록 다각형 영역
         - **RMS (Root Mean Square)**: 경로 간 유사도 및 월별 생활 반경 계산에 사용하는 제곱평균제곱근 거리
-        - **경로 구분**: 각 이동을 거리순 32개 지점으로 Resampling한 뒤, 대응점 간 RMS 거리(기본 500m) 기준으로 유사한 경로를 하나로 묶습니다. `이동 경로 비교`에서는 서로 다른 목적지가 한 군집으로 섞이지 않도록 `DBSCAN (eps=800m, min_samples=5)` 기준으로 출발지·도착지를 묶습니다.
+        - **경로 구분**: 각 이동 경로를 거리순으로 보간한 뒤, 출발·도착지 내부 오차(양 끝 8%)를 제외하고 두 경로 선분 사이의 대칭 P75 수직 거리(Cross-Track Distance)와 Complete-Linkage 계층 군집으로 유사한 경로를 묶습니다. `이동 경로 비교`에서는 서로 다른 목적지가 한 군집으로 섞이지 않도록 `DBSCAN (eps=800m, min_samples=5)` 기준으로 출발지·도착지를 묶습니다.
         - **P90 (90th percentile)**: 과거 이동 시간 분포에서 상위 90% 기준 소요 시간(여유 출발 시각 계산에 활용)
         - **XGBoost**: Microsoft GeoLife 데이터로 학습해 1분 단위 속도·가속도·정지 비율 등으로 이동수단을 예측하는 분류 모델
         - **Reverse Geocoding**: GPS 좌표(위도·경도)를 건물명 또는 도로명 주소로 변환하는 과정(카카오맵 로컬 API 사용)

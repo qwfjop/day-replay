@@ -830,3 +830,12 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `page_credits()`(`ℹ️ 출처 및 안내`)에 `이동 경로 비교`의 `DBSCAN (eps=800m, min_samples=5)` 기준 안내 반영.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `S`/`E` PNG 배지 픽셀 검증 통과, `AppTest` `page_commute` 예외 0건 및 `분석 기간`·`최소 체류 시간` 미노출 확인.
+
+- `REQ-2026-12-13-137` (2026-12-13 KST):
+  - 요청: `이동 경로 비교`에서 같은 도로(신림선)가 여러 경로로 쪼개지고 서로 다른 우회 경로(서울대입구 vs 낙성대 후문)가 하나로 섞이는 경로 클러스터링 문제를 근본적으로 개선.
+  - 반영:
+    - `app.py` `route_labels()`를 기존 등간격 인덱스 대응 RMS + Average-Linkage 방식에서 **양 끝 8% 트리밍 + 대칭 P75 점-선분 수직 거리(Point-to-Polyline Cross-Track Distance) + Complete-Linkage 계층 군집** 방식으로 교체(`_point_to_polyline_distances()` 추가).
+    - `page_credits()`(`ℹ️ 출처 및 안내`)의 `경로 구분` 설명을 변경된 알고리즘에 맞게 업데이트.
+    - `test_finn.py` `test_commute`를 개선된 경로 분리 결과에 맞게 갱신.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 `메세나폴리스 3동 → 서울대학교` 3개 순수 경로(`경로 1` 27회 신림선, `경로 2` 18회 서울대입구, `경로 3` 7회 낙성대 후문) 분리 확인.
