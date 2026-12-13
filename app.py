@@ -1875,7 +1875,7 @@ def ensure_data_loaded():
 
 def active_dataset_label():
     if st.session_state["active_source"] == "sample":
-        return "샘플 · " + SAMPLES[st.session_state["active_sample"]]
+        return "샘플 데이터 · " + SAMPLES[st.session_state["active_sample"]]
     return f"업로드한 파일 {len(st.session_state['upload_signature'])}개"
 
 
@@ -2358,7 +2358,7 @@ def page_home():
         segs = st.session_state["active_segments"]
         n_days = len(split_route(segs))
         n_points = sum(len(s) for s in segs)
-        st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록 {n_points:,}개")
+        st.success(f"현재 기록: **{active_dataset_label()}** · {n_days}일 · 위치 기록 {n_points:,}개")
 
     source_tab = st.session_state.get("home_source", "sample")
     if source_tab == "upload":

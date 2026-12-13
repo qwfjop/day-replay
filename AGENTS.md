@@ -1000,3 +1000,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: `시간 분석`에서 첫 번째 주요 장소를 선택했을 때 차트가 즉시 뜨지 않는 상태 동기화 버그 수정.
   - 반영: `app.py` `weekly_heatmap()`에서 옵션 목록 해시 기반 위젯 키 + `st.pills(..., selection_mode="multi")` 원클릭 선택(12개 초과 시 `st.multiselect`)으로 교체해 카카오 장소명 갱신·프래그먼트 전환 시에도 첫 클릭부터 즉시 차트가 그려지도록 수정, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건.
+
+### REQ-2026-12-13-161
+- **요청:** 홈 화면 상단 상태 배너에서 `현재 기록` 다음 구분자를 가운데점(`·`) 대신 콜론(`:`)으로 바꾸고, `샘플`을 `샘플 데이터`로 표시 (`현재 기록: 샘플 데이터 · 3개월 샘플 기록 (9~11월) · 91일 · 위치 기록 66,217개`).
+- **변경:** `app.py`의 `active_dataset_label()`에서 샘플 접두사를 `"샘플 데이터 · "`로 변경하고, `page_home()`의 `st.success(...)` 문구를 `현재 기록: **{active_dataset_label()}** · ...`로 수정.
+- **검증:** `py_compile app.py`, `unittest -v test_timeline.py test_finn.py` 21/21 통과, 보고서 노트북 동기화 완료.
