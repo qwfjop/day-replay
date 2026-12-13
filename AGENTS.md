@@ -927,3 +927,12 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `app.py` `MODE_COLORS` 업데이트: `Walking=#3c4e68`, `Cycling=#8631bb`, `Bus=#22511a`.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건.
+
+- `REQ-2026-12-13-149` (2026-12-13 KST):
+  - 요청: `이동 흐름`의 이모지를 새로 그린 커스텀 아이콘으로 교체, `메세나폴리스 3동 → 서울대학교`에서 낙성대 경로 1건이 청록색(`경로 2`)으로 잘못 묶인 문제 수정, 그리고 홈 화면의 분석 시작 버튼을 탭에 맞게 `3개월 샘플 기록으로 분석하기` / `내가 올린 기록으로 분석하기`(실제 업로드 기록 분석으로 이동)로 분리.
+  - 반영:
+    - `app.py` `render_motion()`에서 차트 범례·표의 이모지를 제거하고 표 맨 앞에 커스텀 아이콘 `ImageColumn` 추가.
+    - `route_labels()`에 1-pass 중앙값 거리 기반 클러스터 재할당(Medoid refinement) 단계를 추가해 경계 경로(낙성대 1건)를 정확한 경로로 보정(`27 / 18 / 7` 100% 순도).
+    - `page_home()`과 `main()`에서 `샘플 기록 사용` 탭에서는 `3개월 샘플 기록으로 분석하기`, `내 위치 기록 올리기` 탭에서는 `내가 올린 기록으로 분석하기`(업로드 완료 시 활성화되어 업로드 기록 그대로 `생활 패턴` 분석으로 이동)로 동작하도록 수정.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_home`·`page_map_timeline`·`page_commute` 예외 0건 및 `[27, 18, 7]` 순수 분리 확인.

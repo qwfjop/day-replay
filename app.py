@@ -773,6 +773,15 @@ def route_labels(paths, threshold=500):
     labels = AgglomerativeClustering(
         n_clusters=None, metric="precomputed", linkage="complete", distance_threshold=threshold
     ).fit_predict(dist_matrix)
+    unique = sorted(set(labels))
+    if len(unique) > 1:
+        refined = labels.copy()
+        for i in range(m):
+            refined[i] = min(
+                unique,
+                key=lambda c: float(np.median([dist_matrix[i, j] for j in range(m) if labels[j] == c and j != i] or [0.0])),
+            )
+        labels = refined
     order = {k: i for i, (k, _) in enumerate(Counter(labels).most_common(), 1)}
     return [f"경로 {order[k]}" for k in labels]
 
@@ -2179,10 +2188,21 @@ def page_home():
         n_points = sum(len(s) for s in segs)
         st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록 {n_points:,}개")
 
-    if st.session_state["active_source"] == "sample":
-        if st.button("3개월 샘플로 통학 경로 비교하기", type="primary"):
+    source_tab = st.session_state.get("home_source", "sample")
+    if source_tab == "upload":
+        has_upload = st.session_state["active_source"] == "upload" and bool(st.session_state["active_segments"])
+        if st.button(
+            "내가 올린 기록으로 분석하기",
+            type="primary",
+            disabled=not has_upload,
+            help="위에서 GPX 또는 Google 타임라인 JSON 파일을 올리면 바로 분석을 시작해요.",
+        ):
+            st.session_state["open_analysis"] = True
+            st.rerun()
+    else:
+        if st.button("3개월 샘플 기록으로 분석하기", type="primary"):
             activate_sample("finn")
-            st.session_state["open_demo"] = True
+            st.session_state["open_analysis"] = True
             st.rerun()
     st.markdown("### 주요 기능")
     col1, col2 = st.columns(2)
@@ -2828,12 +2848,12 @@ def render_motion(stats):
         return
     leg_df = pd.DataFrame(
         {
-            "시작": leg.start, "끝": leg.end, "이동수단": leg.label,
+            "시작": leg.start, "끝": leg.end, "이동수단": leg.label.split(" ", 1)[-1],
             "평균 속도 (km/h)": round(leg.speed_kmh, 1), "거리 (km)": round(leg.distance_m / 1000, 2),
         }
         for leg in legs
     )
-    colors = {leg.label: MODE_COLORS[leg.mode] for leg in legs}
+    colors = {leg.label.split(" ", 1)[-1]: MODE_COLORS[leg.mode] for leg in legs}
     chart = alt.Chart(leg_df).mark_bar(opacity=0.9).encode(
         x=alt.X("시작:T", title="시각", axis=alt.Axis(format="%H:%M")),
         x2="끝:T",
@@ -2850,12 +2870,19 @@ def render_motion(stats):
     total_minutes = sum(stats.mode_minutes.values())
     summary_df = pd.DataFrame(
         {
-            "이동수단": mode_label(mode), "시간 (분)": minutes,
+            "아이콘": mode_icon_url(mode) or icon_data_uri("icon_stop.png"),
+            "이동수단": mode_label(mode).split(" ", 1)[-1],
+            "시간 (분)": minutes,
             "비율 (%)": round(minutes / total_minutes * 100, 1) if total_minutes else 0.0,
         }
         for mode, minutes in sorted(stats.mode_minutes.items(), key=lambda item: -item[1])
     )
-    st.dataframe(summary_df, hide_index=True, width="stretch")
+    st.dataframe(
+        summary_df,
+        hide_index=True,
+        width="stretch",
+        column_config={"아이콘": st.column_config.ImageColumn("", width="small")},
+    )
 
     metrics = load_metrics()
     if metrics:
@@ -3615,6 +3642,7 @@ def main():
     st.set_page_config(page_title="Day Replay — 위치 기록 탐색기", page_icon="🗺️", layout="wide")
     ensure_data_loaded()
 
+    overview_page = st.Page(page_overview, title="생활 패턴", icon="📊")
     commute_page = st.Page(page_commute,title="이동 경로 비교",icon="🚇")
     time_page = st.Page(page_budget,title="시간 분석",icon="⏱️")
     credits_page = st.Page(page_credits, title="출처 및 안내", icon="ℹ️")
@@ -3626,7 +3654,7 @@ def main():
                 st.Page(page_home, title="홈", icon="🏠", default=True),
             ],
             "분석": [
-                st.Page(page_overview, title="생활 패턴", icon="📊"),
+                overview_page,
                 st.Page(page_map_timeline, title="지도와 타임라인", icon="🗺️"),
                 st.Page(
                     page_visited_places,
@@ -3640,6 +3668,10 @@ def main():
             ],
         }
     )
+    if st.session_state.pop("open_analysis", False):
+        st.session_state.update(cluster_method="DBSCAN", cluster_radius_m=800, cluster_min_points=15, stop_min_minutes=10)
+        st.session_state.pop("home_source", None)
+        st.switch_page(overview_page)
     if st.session_state.pop("open_demo",False):
         st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=800,cluster_min_points=15,stop_min_minutes=10)
         st.session_state.pop("home_source",None)
