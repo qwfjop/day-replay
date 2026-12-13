@@ -5,6 +5,7 @@ import csv
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 import hashlib
+from html import escape
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from io import StringIO
 from itertools import groupby
@@ -1845,7 +1846,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
             st.metric("고유 방문 장소 수", f"{len(rows)}곳")
 
     st.subheader("방문 횟수 상위 장소")
-    st.caption("막대 또는 아래 표의 장소명을 클릭하면 OpenStreetMap 위치로 이동합니다.")
+    st.caption("막대나 표의 장소명을 누르면 OpenStreetMap이 새 탭에서 열려요.")
     top_df = pd.DataFrame(rows[:10])
     chart = alt.Chart(top_df).mark_bar().encode(
         x=alt.X("방문 횟수:Q", title="방문 횟수", scale=alt.Scale(domain=[0, max(1, int(top_df["방문 횟수"].max()))])),
@@ -1857,21 +1858,26 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
             alt.Tooltip("총 체류 시간 (분):Q", title="총 체류 시간 (분)"),
             alt.Tooltip("방문 일수:Q", title="방문 일수"),
         ],
-    ).properties(height=max(220, len(top_df) * 34))
+    ).properties(
+        height=max(220, len(top_df) * 34),
+        usermeta={"embedOptions": {"loader": {"target": "_blank"}}},
+    )
     st.altair_chart(chart, width="stretch")
 
-    table_lines = [
-        "| 순위 | 장소명 | 방문 횟수 | 총 체류 시간 (분) | 평균 체류 (분) | 방문 일수 | 최근 방문일 |",
-        "| ---: | --- | ---: | ---: | ---: | ---: | --- |",
-    ]
+    headers = ("순위", "장소명", "방문 횟수", "총 체류 시간 (분)", "평균 체류 (분)", "방문 일수", "최근 방문일")
+    table_rows = ["<thead><tr>" + "".join(f"<th>{title}</th>" for title in headers) + "</tr></thead>"]
+    table_rows.append("<tbody>")
     for rank, row in enumerate(rows, start=1):
-        safe_name = row["장소명"].replace("|", "\\|").replace("[", "\\[").replace("]", "\\]")
-        link = f"[{safe_name}]({row['지도 링크']})"
-        table_lines.append(
-            f"| {rank} | {link} | {row['방문 횟수']} | {row['총 체류 시간 (분)']:.1f} "
-            f"| {row['평균 체류 (분)']:.1f} | {row['방문 일수']} | {row['최근 방문일']} |"
+        name = escape(row["장소명"])
+        url = escape(row["지도 링크"], quote=True)
+        link = f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a>'
+        values = (
+            rank, link, row["방문 횟수"], f"{row['총 체류 시간 (분)']:.1f}",
+            f"{row['평균 체류 (분)']:.1f}", row["방문 일수"], escape(row["최근 방문일"]),
         )
-    st.markdown("\n".join(table_lines))
+        table_rows.append("<tr>" + "".join(f"<td>{value}</td>" for value in values) + "</tr>")
+    table_rows.append("</tbody>")
+    st.html("<table>" + "".join(table_rows) + "</table>")
     if unresolved_count:
         st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건은 순위에서 제외했습니다.")
     st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
