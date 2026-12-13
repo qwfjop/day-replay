@@ -15,10 +15,9 @@ from app import (
     detect_stops,
     haversine_meters,
     load_day,
+    KAKAO_PROVIDER,
     lookup_kakao,
-    lookup_nominatim,
     ResolvedPlace,
-    lookup_nominatim_public,
     read_track,
     run_geocode_job,
     sample_uploads,
@@ -74,43 +73,6 @@ class TimelineTests(unittest.TestCase):
         del page["imageinfo"][0]["extmetadata"]["Artist"]
         with patch("commons_photo.urlopen", return_value=BytesIO(json.dumps({"query": {"pages": [page]}}).encode())):
             self.assertIsNone(find_commons_photo("", "Q42"))
-
-    def test_private_nominatim_uses_authenticated_https(self):
-        endpoint = "https://nominatim.example/reverse"
-        coordinate = (37.52, 126.98)
-        payload = {"category": "building", "name": "샘플 건물"}
-        with patch("app.HTTPSConnection") as connect:
-            connection = connect.return_value
-            response = connection.getresponse.return_value.__enter__.return_value
-            response.status = 200
-            response.read.return_value = json.dumps(payload).encode()
-            self.assertEqual(lookup_nominatim(coordinate, endpoint, token="test-token").name, "샘플 건물")
-            connect.assert_called_once_with("nominatim.example", None, timeout=5)
-            method, selector = connection.request.call_args.args
-            self.assertEqual(method, "GET")
-            self.assertEqual(
-                parse_qs(urlsplit(selector).query),
-                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"], "addressdetails": ["1"]},
-            )
-            self.assertEqual(connection.request.call_args.kwargs["headers"]["Authorization"], "Bearer test-token")
-            with self.assertRaises(ValueError):
-                lookup_nominatim(coordinate, "https://nominatim.openstreetmap.org/reverse", token="test-token")
-            connect.assert_called_once()
-
-    def test_nominatim_sample_lookup_uses_an_identified_request_and_caches_result(self):
-        endpoint = "https://nominatim.example/reverse"
-        payload = {"category": "historic", "name": "샘플 건물", "display_name": "샘플 주소"}
-        lookup_nominatim_public.clear()
-        with patch("app.urlopen", return_value=BytesIO(json.dumps(payload).encode())) as open_url:
-            for _ in range(2):
-                self.assertEqual(lookup_nominatim_public((37.52, 126.98), endpoint).name, "샘플 건물")
-            open_url.assert_called_once()
-            request = open_url.call_args.args[0]
-            self.assertEqual(request.get_header("User-agent"), "DayReplay/1.0 (+https://github.com/qwfjop/day-replay)")
-            self.assertEqual(
-                parse_qs(urlsplit(request.full_url).query),
-                {"lat": ["37.52"], "lon": ["126.98"], "format": ["jsonv2"], "zoom": ["18"], "extratags": ["1"], "addressdetails": ["1"]},
-            )
 
     def test_kakao_lookup_prefers_building_name_then_address(self):
         building = {"documents": [{"road_address": {"building_name": "성균관 명륜당", "address_name": "서울 종로구 성균관로 31"}}]}
@@ -266,21 +228,21 @@ class TimelineTests(unittest.TestCase):
         k1, k2, k3 = (37.58, 126.97), (37.58, 126.98), (37.53, 126.94)
         job = GeocodeJob(
             job_key=("test",),
-            provider="공개 Nominatim",
-            endpoint="https://nominatim.example/reverse",
+            provider=KAKAO_PROVIDER,
+            endpoint="https://dapi.kakao.com/v2/local/geo/coord2address.json",
             local=False,
-            token="",
+            token="test-key",
             total=3,
             queue=[(k1, k1), (k2, k2), (k3, k3)],
         )
         job.prioritize([k3])
         order = []
 
-        def fake_lookup(coord, endpoint, *, local=False, token=""):
+        def fake_lookup(coord, key):
             order.append(coord)
             return f"장소-{len(order)}"
 
-        with patch("app.lookup_nominatim_worker", side_effect=fake_lookup):
+        with patch("app.lookup_kakao_cached", side_effect=fake_lookup):
             run_geocode_job(job)
 
         completed, total, results, errors, done = job.snapshot()
@@ -290,15 +252,15 @@ class TimelineTests(unittest.TestCase):
 
         cancelled = GeocodeJob(
             job_key=("cancel",),
-            provider="공개 Nominatim",
-            endpoint="https://nominatim.example/reverse",
+            provider=KAKAO_PROVIDER,
+            endpoint="https://dapi.kakao.com/v2/local/geo/coord2address.json",
             local=False,
-            token="",
+            token="test-key",
             total=2,
             queue=[(k1, k1), (k2, k2)],
         )
         cancelled.cancel.set()
-        with patch("app.lookup_nominatim_worker", side_effect=fake_lookup) as mock_fn:
+        with patch("app.lookup_kakao_cached", side_effect=fake_lookup) as mock_fn:
             run_geocode_job(cancelled)
             mock_fn.assert_not_called()
         self.assertFalse(cancelled.done)

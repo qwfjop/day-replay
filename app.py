@@ -380,7 +380,7 @@ def show_trips(trips):
         stats["가까이 지난 역"] = station_hints(frame)
         st.dataframe(stats.round(1), hide_index=True)
         st.caption(
-            "경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요. 승하차 여부는 알 수 없어요."
+            "경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요."
         )
         reliable = stats[stats["횟수"] >= 5]
         if len(reliable) > 1:
@@ -467,7 +467,7 @@ def show_trips(trips):
             height=640, key=map_key, on_select=choose_path, selection_mode="single-object",
         )
         st.caption(
-            "지도의 선을 누르면 해당 경로를 골라 볼 수 있어요. 초록은 출발, 빨강은 도착이에요. 파란 선은 선택한 이동, 나머지는 경로별 색으로 표시했어요. 위치 사이는 직선으로 이었어요."
+            "지도의 선을 누르면 해당 경로를 골라 볼 수 있어요. 초록은 출발, 빨강은 도착, 파란 선은 선택한 이동입니다."
         )
 
     st.bar_chart(frame["출발"].str[:2].value_counts().sort_index(), x_label="출발 시각", y_label="횟수")
@@ -552,7 +552,7 @@ def route_stats(frame):
             **{
                 "횟수": "size",
                 "중앙값(분)": "median",
-                "90백분위(분)": lambda x: x.quantile(0.9),
+                "P90 (분)": lambda x: x.quantile(0.9),
                 "표준편차(분)": "std",
             }
         )
@@ -689,12 +689,8 @@ def station_hints(frame):
 SEOUL = ZoneInfo("Asia/Seoul")
 EARTH_RADIUS_M = 6371000.0
 MAX_VALID_SPEED_KMH = 150.0
-NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
-NOMINATIM_POLICY_URL = "https://operations.osmfoundation.org/policies/nominatim/"
-PUBLIC_NOMINATIM_STOP_LIMIT = 10
 KAKAO_COORD2ADDRESS_URL = "https://dapi.kakao.com/v2/local/geo/coord2address.json"
 KAKAO_PROVIDER = "카카오맵"
-OSM_PROVIDER = "OpenStreetMap (Nominatim)"
 
 
 GOOGLE_TRANSPORT = {
@@ -1352,7 +1348,7 @@ def export_gpx(segments):
 
 
 # ---------------------------------------------------------------------------
-# Built-in Sample: Finn, September through November
+# Built-in Sample: 3-Month Commute & Daily Life (September through November)
 # ---------------------------------------------------------------------------
 
 SHORT_TRACKS = ('day_replay_sample_2026-12-08.gpx', 'day_replay_sample_2026-12-09.gpx', 'day_replay_sample_2026-12-10.gpx')
@@ -1993,14 +1989,8 @@ def page_home():
         """
     )
 
-    with st.expander("ℹ️ 분석 기준과 개인정보 처리"):
-        st.markdown(
-            """
-            - **체류 지점**은 Google 타임라인의 방문 기록과 GPX에서 추정한 체류를 포함합니다. GPX는 연속된 위치가 **30 m** 이내에서 설정한 시간 이상 이어지면 체류로 표시합니다.
-            - **이동수단**은 AI가 예측합니다. 경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화로 도보, 달리기, 자전거, 자동차, 버스, 지하철, 기차 중 하나를 고릅니다. 체류 시간은 빼고, 3분보다 짧게 바뀐 예측은 앞 구간에 합칩니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
-            - **개인정보 처리** 시 업로드 파일은 세션의 임시 메모리에서 처리하며, 앱은 파일을 디스크나 로그에 남기지 않습니다.
-            """
-        )
+    if "credits_page" in st.session_state:
+        st.page_link(st.session_state["credits_page"], label="ℹ️ 분석 기준 · 데이터 출처 · 개인정보 처리 안내 보기")
 
 
 _RATE_LOCK = Lock()
@@ -2018,77 +2008,6 @@ def place_request_gate():
 
 def coord_key(coordinate):
     return (round(coordinate[0], 4), round(coordinate[1], 4))
-
-
-def read_place_response(request, *, local=False, private=False):
-    interval = 0.05 if local else 1.1
-    with _RATE_LOCK:
-        wait = _RATE_STATE["last_request"] + interval - monotonic()
-        if wait > 0:
-            sleep(wait)
-        _RATE_STATE["last_request"] = monotonic()
-        if not local and not private:
-            with urlopen(request, timeout=10) as response:
-                return json.load(response)
-
-        address = urlsplit(request.full_url)
-        if local:
-            if address.scheme != "http" or address.hostname not in {"127.0.0.1", "::1"}:
-                raise ValueError("Nominatim must be running on localhost.")
-            connection = HTTPConnection(address.hostname, address.port, timeout=5)
-        else:
-            hostname = (address.hostname or "").rstrip(".")
-            if (
-                address.scheme != "https" or not hostname or address.username is not None
-                or hostname == "openstreetmap.org" or hostname.endswith(".openstreetmap.org")
-            ):
-                raise ValueError("Use a dedicated Nominatim HTTPS endpoint.")
-            connection = HTTPSConnection(hostname, address.port, timeout=5)
-        try:
-            connection.request("GET", request.selector, headers=dict(request.header_items()))
-            with connection.getresponse() as response:
-                if response.status != 200:
-                    raise HTTPError(request.full_url, response.status, response.reason, response.headers, None)
-                return json.load(response)
-        finally:
-            connection.close()
-
-
-def lookup_nominatim(coordinate, endpoint, *, local=False, token=""):
-    latitude, longitude = coordinate
-    query = urlencode({"lat": latitude, "lon": longitude, "format": "jsonv2", "zoom": 18, "extratags": 1, "addressdetails": 1})
-    # Nominatim 이용 정책에 따라 앱을 알아볼 수 있는 이름과 연락처를 보낸다.
-    headers = {
-        "User-Agent": "DayReplay/1.0 (+https://github.com/qwfjop/day-replay)",
-        "Referer": "https://day-replay.streamlit.app/",
-        "Accept-Language": "ko,en;q=0.8",
-    }
-    if token:
-        if urlsplit(endpoint).query or urlsplit(endpoint).fragment:
-            raise ValueError("Use a Nominatim reverse URL without a query or fragment.")
-        headers["Authorization"] = f"Bearer {token}"
-    request = Request(f"{endpoint}?{query}", headers=headers)
-    try:
-        result = read_place_response(request, local=local, private=bool(token))
-    except HTTPError as error:
-        if error.code == 404:
-            return None
-        raise
-    category = result.get("category")
-    name = (result.get("name") or "").strip()
-    tags = result.get("extratags") or {}
-    if name:
-        commons_title = tags.get("wikimedia_commons", "").strip()
-        wikidata_id = tags.get("wikidata", "").strip()
-    else:
-        commons_title = wikidata_id = ""
-    label = name if name and category not in {"boundary", "highway", "place", None} else result.get("display_name")
-    address = result.get("address") or {}
-    region = " ".join(dict.fromkeys(filter(None, (
-        address.get("city") or address.get("province") or address.get("state"),
-        address.get("borough") or address.get("city_district") or address.get("county"),
-    ))))
-    return ResolvedPlace(label, commons_title, wikidata_id, region) if label else None
 
 
 def kakao_api_key():
@@ -2143,28 +2062,6 @@ def lookup_kakao(coordinate, key):
     return ResolvedPlace(name, region=region) if name else None
 
 
-@st.cache_data(ttl=86400, max_entries=128, show_spinner=False)
-def lookup_nominatim_public(coordinate, endpoint):
-    return lookup_nominatim(coordinate, endpoint)
-
-
-def lookup_nominatim_worker(coordinate, endpoint, *, local=False, token=""):
-    if not local and not token:
-        cache_key = (coord_key(coordinate), endpoint)
-        now = monotonic()
-        with _PUBLIC_CACHE_LOCK:
-            cached = _PUBLIC_CACHE.get(cache_key)
-            if cached is not None and now - cached[0] < _PUBLIC_CACHE_TTL_S:
-                return cached[1]
-        value = lookup_nominatim(coordinate, endpoint)
-        with _PUBLIC_CACHE_LOCK:
-            if len(_PUBLIC_CACHE) >= _PUBLIC_CACHE_MAX_ENTRIES:
-                _PUBLIC_CACHE.clear()
-            _PUBLIC_CACHE[cache_key] = (monotonic(), value)
-        return value
-    return lookup_nominatim(coordinate, endpoint, local=local, token=token)
-
-
 @dataclass
 class GeocodeJob:
     job_key: tuple
@@ -2211,10 +2108,7 @@ def run_geocode_job(job: GeocodeJob):
         # 공유 서버에서는 요청 제한(429)이나 시간 초과가 잦아 2초, 4초 쉬고 다시 시도한다.
         for attempt in range(3):
             try:
-                if job.provider == KAKAO_PROVIDER:
-                    place = lookup_kakao_cached(coordinate, job.token)
-                else:
-                    place = lookup_nominatim_worker(coordinate, job.endpoint, local=job.local, token=job.token)
+                place = lookup_kakao_cached(coordinate, job.token)
                 failed = False
                 break
             except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
@@ -2230,28 +2124,6 @@ def run_geocode_job(job: GeocodeJob):
             if not job.queue:
                 job.done = True
                 return
-
-
-# 배포 앱과 같게 동작하도록 로컬 Nominatim은 환경 변수로 지정했을 때만 쓴다.
-def local_nominatim_endpoint():
-    return os.getenv("NOMINATIM_LOCAL_REVERSE_URL", "").strip()
-
-
-def private_nominatim_config():
-    try:
-        endpoint = st.secrets.get("NOMINATIM_PRIVATE_REVERSE_URL", "").strip()
-        token = st.secrets.get("NOMINATIM_PRIVATE_TOKEN", "").strip()
-    except FileNotFoundError:
-        return "", ""
-    return endpoint, token
-
-
-def grading_gpx_checkbox_key():
-    signature = st.session_state.get("upload_signature")
-    if signature is None:
-        return None
-    digest = hashlib.sha256(repr(signature).encode("utf-8")).hexdigest()
-    return f"grading-gpx-{digest}"
 
 
 def use_kakao():
@@ -2696,9 +2568,10 @@ def page_map_timeline():
 
         day_segments = route_days.get(day, [])
         stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
+        merged_stop_count = sum(1 for it in _build_timeline_items(day_segments, stats, {}) if it["kind"] == "stop")
         st.caption(
             f"**{stats.distance_km:.2f} km** · 이동 {format_minutes(stats.moving_seconds)} · "
-            f"평균 {stats.avg_moving_kmh:.1f} km/h · 체류 {len(stats.stops)}곳"
+            f"평균 {stats.avg_moving_kmh:.1f} km/h · 체류 {merged_stop_count}곳"
         )
 
     job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, priority_day=day)
@@ -2991,11 +2864,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     point_count = sum(len(seg) for day in route_days.values() for seg in day)
     stay_count = sum(map(len, visits.values()))
     st.write(f"기록 {point_count:,}점 → 체류 구간 {stay_count:,}개 → {method} 입력 {len(cluster_points):,}점")
-    st.caption(
-        f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 찾아요. "
-        "기록이 10분 넘게 끊기면 구간을 나눠요. "
-        "한 번 머물 때 시간순으로 최대 5점을 뽑고 소수점 다섯째 자리까지 같은 좌표는 한 번만 써요."
-    )
+    st.caption(f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 기준으로 분석합니다.")
     clusters = [row for row in rows if isinstance(row["_key"], int)]
     merged_count = len(clusters)
     st.caption(f"클러스터 {merged_count}곳 · 전체 {len(rows)}곳")
@@ -3015,8 +2884,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
                             label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
                             st.caption(f"{label} · {regions}")
                         st.write(
-                            f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
-                            f"중복을 뺀 표본 {row['체류 좌표 수']}개"
+                            f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분"
                         )
     with map_col:
         st.subheader(f"체류 지점 지도 ({method})")
@@ -3285,12 +3153,8 @@ def page_visited_places(section="방문 장소와 군집 분석"):
         point_count = sum(len(seg) for day in route_days.values() for seg in day)
         stay_count = sum(map(len, visits.values()))
         if tech:
-            st.write(f"GPS 좌표 {point_count:,}개 → 체류 구간 {stay_count:,}개 → {method} 입력 {len(cluster_points):,}점")
-            st.caption(
-                f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 찾아요. "
-                "기록이 10분 넘게 끊기면 구간을 나눠요. "
-                "한 번 머물 때 시간순으로 최대 5점을 뽑고 소수점 다섯째 자리까지 같은 좌표는 한 번만 써요."
-            )
+            st.write(f"GPS 좌표 {point_count:,}개 → 체류 구간 {stay_count:,}개 → {method} {len(cluster_points):,} points")
+            st.caption(f"반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 기준으로 분석합니다.")
         else:
             st.write(f"전체 위치 {point_count:,}개 중 머문 구간 {stay_count:,}개를 분석해 자주 간 장소를 묶었어요.")
             st.caption(f"반경 30m 안에 {stop_min_minutes:g}분 이상 머문 곳을 기준으로 계산해요.")
@@ -3324,7 +3188,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
                     if tech:
                         lines.append(
                             f"{visit_counts(sessions[row['_key']])} · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
-                            f"고유 표본 {row['체류 좌표 수']}개"
+                            f"좌표 {row['체류 좌표 수']}개"
                         )
                     else:
                         lines.append(f"{visit_counts(sessions[row['_key']])} · 총 머문 시간 {row['총 체류 시간 (분)']:g}분")
@@ -3505,7 +3369,9 @@ def main():
 
     commute_page = st.Page(page_commute,title="이동 경로 비교",icon="🚇")
     time_page = st.Page(page_budget,title="시간 분석",icon="⏱️")
+    credits_page = st.Page(page_credits, title="출처 및 안내", icon="ℹ️")
     st.session_state["links"] = (commute_page,time_page)
+    st.session_state["credits_page"] = credits_page
     nav = st.navigation(
         {
             "시작": [
@@ -3522,12 +3388,12 @@ def main():
                 commute_page, time_page,
             ],
             "도구": [
-                st.Page(page_credits, title="출처 및 안내", icon="ℹ️"),
+                credits_page,
             ],
         }
     )
     if st.session_state.pop("open_demo",False):
-        st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=100,cluster_min_points=15,stop_min_minutes=2)
+        st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=2000,cluster_min_points=15,stop_min_minutes=10)
         st.session_state.pop("home_source",None)
         st.switch_page(commute_page)
     if st.session_state["active_source"] == "sample":

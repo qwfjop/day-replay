@@ -781,3 +781,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 지도 상단의 기술적 점 표기 안내(`Core`/`Border`/`Noise`)를 `ℹ️ 출처 및 안내` 페이지의 `DBSCAN 지도 표기 안내` 섹션으로 옮기고 영문 DBSCAN 용어로 정리했다.
 - `방문 횟수 상위 장소` 하단의 HTML 표를 Streamlit 기본 `st.dataframe` (`LinkColumn` 포함)으로 교체하고, `"여러 좌표를 묶은 장소"` 문구를 `"클러스터"`로 통일했다.
 - 보고서 노트북 동기화 및 23개 단위 테스트·4개 페이지 `AppTest` 통과를 확인했다.
+
+### REQ-2026-12-13-131 — 사용자 관점 분석 기반 전수 점검 및 최종 정리 (/goal)
+- `app.py`에 남아 있던 Nominatim 관련 미사용 코드(`OSM_PROVIDER`, `NOMINATIM_REVERSE_URL`, `lookup_nominatim*`, `read_place_response`, `local/private_nominatim*`, `grading_gpx_checkbox_key`)를 완전히 제거하고 `run_geocode_job`을 카카오맵 전용으로 단순화했다(`test_timeline.py`도 카카오 기반으로 정리, 21/21 통과).
+- 홈의 `"3개월 샘플로 통학 경로 비교하기"` 버튼(`open_demo`)이 새 슬라이더 범위(`5~30분`, 기본 `10분`)와 `생활권별`(2km, 15점)에 맞도록 수정했고, `지도와 타임라인` 상단 요약의 `체류 N곳`을 병합된 타임라인 체류 개수와 일치시켰다.
+- 남아 있던 개발자용/어색한 표현(`중복을 뺀 표본`, `고유 표본`, `90백분위(분)` → `P90 (분)`, 5점 표본·직선 보간 설명 등)을 정리하고 홈의 중복 expander를 `ℹ️ 출처 및 안내` 페이지 링크로 교체했다.
+- 전체 7개 페이지 × 2개 모드(일반/전문, 총 14회 `AppTest`) 예외 0건과 보고서 노트북 동기화를 검증했다.
