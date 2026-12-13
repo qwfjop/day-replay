@@ -2358,7 +2358,7 @@ def page_home():
     col1, col2 = st.columns(2)
     with col1:
         st.markdown("**🗺️ 지도와 타임라인**")
-        st.write("세로 시간축을 움직이며 하루 이동 경로와 예측된 이동수단, 전체 요약, 영역 검색, 기록 내보내기(Markdown·CSV·GPX)를 함께 확인합니다.")
+        st.write("세로 시간축을 움직이며 하루 이동 경로와 예측된 이동수단, 전체 요약, 지도 영역 검색을 함께 확인합니다.")
         st.markdown("**🏆 방문 장소**")
         st.write("자주 머문 곳을 범위별로 묶어 지도에서 확인하고, 장소를 클릭해 최근 방문 날짜와 체류 내역을 살펴봅니다.")
         st.markdown("**🚇 이동 경로 비교**")
@@ -3001,8 +3001,6 @@ def page_map_timeline():
         render_motion(stats)
     with search_col:
         render_area_results(day)
-    with st.expander("이 날짜의 기록 내려받기"):
-        show_export(day,day_segments,stats)
     gaps = prediction_gaps(day_segments, stats.stops)
     if gaps:
         with st.expander(f"이동수단을 알 수 없는 구간 {len(gaps)}개", expanded=False):
