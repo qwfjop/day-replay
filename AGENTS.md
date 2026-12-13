@@ -1038,3 +1038,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - **요청:** 이동 경로 비교의 총 소요 시간 캡션에 전체 조회 기간 일수(`총 N일의 조회 기간 동안`)를 함께 표시.
 - **변경:** `app.py`의 `show_trips()`에서 전체 이동 기록의 조회 기간 일수(`span_days`)를 계산하고, 하단 캡션을 `{scope_label}({len(frame)}회)에서 총 {span_days}일의 조회 기간 동안 {minutes.sum()/60:.1f}시간을 보냈어요.` 형식으로 수정.
 - **검증:** `py_compile app.py`, `unittest -v test_timeline.py test_finn.py` 21/21 통과, 보고서 노트북 동기화 완료.
+
+### REQ-2026-12-13-168
+- **요청:** `출처 및 안내` 페이지의 `분석 알고리즘 및 기술 용어 안내`를 해요체 문장으로 풀어서 내부 구조와 동작 방식이 이해되도록 수정.
+- **변경:** `app.py`의 `page_credits()`에서 DBSCAN(Core/Border/Noise/Convex Hull), RMS 생활 반경, Cross-Track Distance + 계층 군집 경로 구분, XGBoost 이동수단 예측, Ridge 회귀 & P90 출발 시각 추천, Reverse Geocoding의 내부 처리 흐름을 해요체 설명으로 전면 재작성.
+- **검증:** `py_compile app.py`, `unittest -v test_timeline.py test_finn.py` 21/21 통과, 보고서 노트북 동기화 완료.
