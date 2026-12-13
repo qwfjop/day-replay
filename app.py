@@ -358,7 +358,7 @@ def weekly_heatmap(intervals, days, names, rows=None):
     cluster_options = []
     if rows:
         cluster_rows = [r for r in rows if isinstance(r.get("_key"), int)]
-        cluster_rows.sort(key=lambda r: (-r["총 체류 시간 (분)"], -r["방문 횟수"], r["장소명"]))
+        cluster_rows.sort(key=lambda r: (-r["방문 횟수"], -r["총 체류 시간 (분)"], r["장소명"]))
         for r in cluster_rows:
             if r["장소명"] not in cluster_options:
                 cluster_options.append(r["장소명"])
@@ -369,14 +369,17 @@ def weekly_heatmap(intervals, days, names, rows=None):
                 dur[names[key]] += (finish - start).total_seconds()
         cluster_options = [name for name, _ in dur.most_common()]
 
-    default_places = cluster_options[: min(3, len(cluster_options))]
     selected_places = st.multiselect(
         "비교할 주요 장소 선택",
         options=cluster_options,
-        default=default_places,
+        default=[],
+        placeholder="비교할 주요 장소를 선택하세요",
         key=f"pattern-places-{dataset_key()}",
         help="원하는 개수만큼 주요 장소를 고르면, 나머지는 '기타'로 묶어 시간대별 생활 패턴을 보여줘요.",
     )
+    if not selected_places:
+        st.info("위에서 비교할 주요 장소를 하나 이상 선택하면 요일·시간대별 생활 패턴이 나타나요.")
+        return
     selected_set = set(selected_places)
     categories = [*selected_places, "이동", "기타"]
 
@@ -429,10 +432,15 @@ def weekly_heatmap(intervals, days, names, rows=None):
 
     heatmap = (
         alt.Chart(pd.DataFrame(grid_rows))
-        .mark_rect(cornerRadius=3)
+        .mark_rect(cornerRadius=4)
         .encode(
             x=alt.X("시각:O", axis=alt.Axis(labelAngle=0)),
-            y=alt.Y("요일:N", sort=list("월화수목금토일")),
+            y=alt.Y(
+                "요일:N",
+                sort=list("월화수목금토일"),
+                scale=alt.Scale(paddingInner=0.14),
+                axis=alt.Axis(labelOverlap=False, labelFontSize=13, titlePadding=10),
+            ),
             color=alt.Color(
                 "대표 구분:N",
                 scale=color_scale,
@@ -443,7 +451,7 @@ def weekly_heatmap(intervals, days, names, rows=None):
             ),
             tooltip=["요일", "시각", "대표 구분", "평균 분", "시간 구성"],
         )
-        .properties(height=210)
+        .properties(height=360)
     )
     st.altair_chart(heatmap, width="stretch")
 
@@ -3459,6 +3467,28 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             return
         stop_min_minutes = 10
         radius, min_points, method = 800, 5, "DBSCAN"
+        cluster_settings = (radius, min_points, method, section)
+        job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
+        if job is not None and not job.done:
+            _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
+        else:
+            _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
+        return
+    if section == "시간 사용 분석":
+        ensure_data_loaded()
+        segments = st.session_state["active_segments"]
+        errors = st.session_state["active_errors"]
+        for error in errors:
+            st.warning(error)
+        if not segments:
+            st.info("불러온 위치 기록이 없습니다. **홈**에서 샘플 기록을 선택하거나 GPX·Google 타임라인 JSON을 올려 주세요.")
+            return
+        route_days = split_route(segments)
+        if not get_sorted_days(route_days):
+            st.info("불러온 파일에 위치 기록이 없습니다.")
+            return
+        stop_min_minutes = int(st.session_state.get("stop_min_minutes", 10))
+        radius, min_points, method = _get_cluster_settings()
         cluster_settings = (radius, min_points, method, section)
         job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
         if job is not None and not job.done:

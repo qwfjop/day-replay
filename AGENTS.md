@@ -982,3 +982,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: `이동 경로 비교`의 상위 3개 경로 색상을 첨부한 신호등 색상(빨·초·노)으로 적용.
   - 반영: `app.py` `ROUTE_PALETTE` 앞 3색을 첨부 이미지에서 추출한 정확한 RGB(`#ff5c5f`, `#35c759`, `#fbc800`)로 교체(4개 이상 경로는 기존 보조 색 유지), 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).
+
+- `REQ-2026-12-13-158` (2026-12-13 KST):
+  - 요청: `시간 분석`에서 `분석 기간`·`최소 체류 시간` 컨트롤 제거, 처음 로딩 시 주요 장소가 비어 있으면 차트를 그리지 않고 대기, 선택 목록을 방문 횟수 많은 클러스터순으로 정렬, 히트맵 y축 높이를 크게 늘려 `월~일` 모든 요일이 명확히 구분되게 개선.
+  - 반영:
+    - `app.py` `page_visited_places()`에 `section == "시간 사용 분석"` 분기를 추가해 `분석 기간`·`최소 체류 시간` 컨트롤을 제거하고 기존 설정을 그대로 사용.
+    - `weekly_heatmap()`의 `st.multiselect` 기본값을 빈 리스트(`[]`)로 두고 미선택 시 안내 문구만 표시, 클러스터 옵션을 방문 횟수 내림차순으로 정렬, 히트맵 높이를 `360px`로 늘리고 `paddingInner=0.14`·`labelOverlap=False`로 7개 요일 모두 선명하게 표시.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건(빈 초기 상태 및 2개 장소 선택 상태 모두 확인).
