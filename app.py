@@ -1282,8 +1282,8 @@ def _cluster_to_stop(cluster, min_duration_s):
 
 
 MODE_COLORS = {
-    "Walking": "#5aae6f", "Running": "#a3e34e", "Cycling": "#4dcee3", "Car": "#ed4e4c",
-    "Bus": "#35d13e", "Subway": "#00b2ff", "Train": "#ffc346",
+    "Walking": "#3c4e68", "Running": "#a3e34e", "Cycling": "#8631bb", "Car": "#ed4e4c",
+    "Bus": "#22511a", "Subway": "#00b2ff", "Train": "#ffc346",
 }
 MIN_LEG_SECONDS = 180
 MAX_LEG_GAP_SECONDS = 120

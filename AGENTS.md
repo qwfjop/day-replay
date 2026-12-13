@@ -919,3 +919,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `resources.py` 핫 리로드 가드에 새 아이콘 키(`icon_run.png`, `icon_car.png`, `icon_train.png`)를 추가하고, `icon_data_uri()`가 SHA-1 지문 기반으로 캐시되도록 변경해 구 아이콘 캐시가 남지 않도록 수정.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `MODE_COLORS` 7개 모드 전부 `mode_icon_url(mode)`가 64×64 RGBA PNG data URI 반환 확인, `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건.
+
+- `REQ-2026-12-13-148` (2026-12-13 KST):
+  - 요청: 색상이 겹치던 `walk`, `bike`, `bus` 새 아이콘과 엑센트 색상을 반영.
+  - 반영:
+    - `assets/walk.png`, `bike.png`, `bus.png`를 64×64 투명 RGBA `assets/icon_{walk,bike,bus}.png`로 재변환하고 `resources.py` 해당 3개 키 갱신.
+    - `app.py` `MODE_COLORS` 업데이트: `Walking=#3c4e68`, `Cycling=#8631bb`, `Bus=#22511a`.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건.
