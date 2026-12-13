@@ -727,3 +727,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - `REQ-2026-12-13-117` | 2026-12-13 KST | Shifted Finn's home trackpoints (14,576 points within 100m of `(37.5482, 126.9118)`) in `sample_data/finn.zip` and `resources.py` (`RESOURCES["finn.zip"]`) to `(37.55125, 126.91390)` so the #1 most visited home cluster reverse-geocodes as **`메세나폴리스 3동`** (apartment name in Hapjeong-dong) instead of `'상가'` / `'웅천섬유'`.
 
 - `REQ-2026-12-13-118` | 2026-12-13 KST | Made each cluster card in `묶인 장소별 방문 기록` (`page_visited_places`) a full-width clickable button (`cluster-card-<key>`) that toggles `selected_cluster_key` in `st.session_state`, highlights the selected cluster hull on the right-side PyDeck map, zooms directly to that cluster (`view_proportion=0.72`, `zoom` clamped `11.0..15.5`, re-keyed `st.pydeck_chart(..., key=f"cluster-map-{selected_cluster}")`), and adds a `전체 군집 보기`/`전체 장소 보기` reset button.
+
+### REQ-2026-12-13-119 — 이동 분석 개선과 보고서 초안
+
+- app.py에 리소스를 다시 내장했다. 원본 위치로 체류와 통계를 계산하고 샘플 이동수단 예측 시에만 보간한다. 장소 범위는 100m·15점 기본, 건물별 25m·3점, 생활권별 2km·15점, 직접 설정을 제공한다.
+- 화면 6개로 정리하고 경로별 가상 시간 비교, 출발 시각, 선택형 날씨 조회, 요일별 시간표를 추가했다. Finn 아침 32건 중 경로 1의 15건을 경로 2와 비교해 약 145분 절약을 추정했다. 23개 테스트 통과. 단독 app.py를 Chrome에서 실행해 홈, 비교, 시간, 생활 패턴을 확인했다. Open-Meteo 샘플 요청 성공. 보고서는 로컬 초안이며 인적 사항과 소감, 제출은 별도다.
