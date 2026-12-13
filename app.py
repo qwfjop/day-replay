@@ -39,22 +39,12 @@ from functools import lru_cache
 import numpy as np
 from sklearn.cluster import AgglomerativeClustering
 
-BASE_DIR = Path(__file__).resolve().parent
-ASSET_DIRS = (
-    BASE_DIR / "assets",
-    BASE_DIR / "models",
-    BASE_DIR / "replay_map",
-    BASE_DIR / "sample_data",
-)
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
 
 @st.cache_resource(show_spinner=False)
 def asset(name):
-    for folder in ASSET_DIRS:
-        path = folder / name
-        if path.is_file():
-            return path.read_bytes()
-    raise FileNotFoundError(f"Asset not found: {name}")
+    return (ASSETS_DIR / name).read_bytes()
 
 
 # 1분 단위로 속도랑 가속도 뽑아서 XGBoost로 이동수단 예측
