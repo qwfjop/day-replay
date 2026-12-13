@@ -2793,7 +2793,7 @@ def page_map_timeline():
     else:
         _render_timeline_map_body(route_days, day, day_segments, stats, job, disabled_msg)
 
-    flow_col, search_col = st.columns([1.0, 1.35], gap="medium")
+    flow_col, search_col = st.columns([1, 2], gap="medium")
     with flow_col:
         render_motion(stats)
     with search_col:

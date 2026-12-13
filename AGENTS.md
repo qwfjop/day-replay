@@ -878,3 +878,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: `방문 장소`의 `생활권별` 명칭을 `동네별`로 바꾸고 기본 클러스터링 기준과 `직접 설정` 기본값을 모두 `800m`, 최소 `15`개로 변경.
   - 반영: `app.py`에서 `생활권별` → `동네별 (800, 15)`, `_get_cluster_settings()`·`open_demo`·`직접 설정` 기본값을 모두 `800m`, `15`개로 통일, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_visited_places` 예외 0건 및 기본값(`800m`, `15`개) 확인.
+
+- `REQ-2026-12-13-144` (2026-12-13 KST):
+  - 요청: `지도와 타임라인` 페이지에서 상단(타임라인·지도)과 하단(`이동 흐름`·`영역 검색 결과`)의 좌우 열 경계선이 화면 너비에 관계없이 계속 일치하도록 정렬.
+  - 반영:
+    - `resources.py`(`RESOURCES["style.css"]`)의 `.replay-shell`을 고정 픽셀(`minmax(270px, 350px)`)에서 `64px minmax(220px, calc((100% - 16px) / 3 - 74px)) 1fr` + `.replay-map-pane` `margin-left: 6px`로 변경해 상단 좌·우 비율과 간격(`16px`)을 Streamlit `st.columns([1, 2], gap="medium")`과 픽셀 단위로 일치시킴.
+    - `app.py` `page_map_timeline()`의 하단 2열을 `st.columns([1, 2], gap="medium")`으로 변경.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건 및 `style.css` 새 grid 규칙 확인.
