@@ -1749,12 +1749,12 @@ MODE_ICON_FILES = {
 
 @lru_cache(maxsize=32)
 def _icon_data_uri_cached(name, fingerprint):
-    return "data:image/png;base64," + b64encode(lzma.decompress(b64decode(RESOURCES[name]))).decode("ascii")
+    return "data:image/png;base64," + b64encode(asset(name)).decode("ascii")
 
 
 def icon_data_uri(name):
-    encoded = RESOURCES[name]
-    fp = hashlib.sha1(encoded.encode("ascii") if isinstance(encoded, str) else encoded).hexdigest()[:12]
+    raw = asset(name)
+    fp = hashlib.sha1(raw).hexdigest()[:12]
     return _icon_data_uri_cached(name, fp)
 
 
