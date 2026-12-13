@@ -391,7 +391,11 @@ def show_trips(trips):
                 f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
             )
         with st.expander("경로는 어떻게 구분하나요?"):
-            st.write(f"각 이동을 거리순으로 32점에 맞춰요. 대응하는 점 사이 거리의 제곱평균제곱근을 구하고, 그룹 간 평균 거리가 {threshold}m 미만인 가까운 경로부터 합쳐요. 교통수단이 달라도 이동 경로가 비슷하면 함께 묶여요.")
+            st.write(
+                f"각 이동을 거리순으로 32개 지점으로 Resampling한 뒤, 대응점 간 RMS 거리를 계산해 그룹 간 평균 거리가 {threshold}m 미만인 가까운 경로부터 묶어요. 교통수단이 달라도 이동 경로가 비슷하면 함께 묶입니다."
+                if is_tech_mode()
+                else f"비슷한 길로 다닌 이동들을 자동으로 같은 경로로 묶어요(평균 거리 {threshold}m 기준). 교통수단이 달라도 이동 경로가 비슷하면 함께 묶일 수 있어요."
+            )
         compare_alternative(frame,reliable)
         selection_key = f"route-choice-{dataset_key()}-{origin}-{target}-{threshold}"
         selected = st.selectbox("비교할 경로", ["전체", *stats["경로"]], key=selection_key)
@@ -644,7 +648,7 @@ def show_overview(rows, trips, budgets, visits, names):
     st.subheader("월별 생활 반경")
     st.dataframe(pd.DataFrame(monthly).round(2), hide_index=True)
     st.caption(
-        "생활 반경은 체류 시간으로 가중한 중심에서 각 장소까지 거리의 제곱평균제곱근(RMS)이에요. 처음 방문한 곳은 선택 기간 안에서만 세요."
+        "생활 반경은 체류 시간으로 가중한 중심에서 각 장소까지 거리의 RMS예요. 처음 방문한 곳은 선택 기간 안에서만 세요."
         if is_tech_mode()
         else "생활 반경은 주로 머무는 중심에서 얼마나 넓게 활동하는지 나타내는 평균 거리예요. 처음 방문한 곳은 선택한 기간 안에서만 세요."
     )
@@ -2803,14 +2807,14 @@ def show_cluster_map(points, height=780, cluster_names=None, selected_cluster=No
     tech = is_tech_mode()
     names_map = cluster_names or {}
     role_text = (
-        {"core": "핵심점 (Core)", "border": "경계점 (Border)", "noise": "노이즈 (Noise)"}
+        {"core": "Core", "border": "Border", "noise": "Noise"}
         if tech
         else {"core": "중심 위치", "border": "주변 위치", "noise": "가끔 들른 곳"}
     )
     frame["place_label"] = frame["cluster"].map(
-        lambda c: names_map.get(int(c), f"군집 {int(c) + 1}" if tech else f"장소 {int(c) + 1}")
+        lambda c: names_map.get(int(c), f"Cluster {int(c) + 1}" if tech else f"장소 {int(c) + 1}")
         if int(c) >= 0
-        else ("노이즈" if tech else "가끔 들른 곳")
+        else ("Noise" if tech else "가끔 들른 곳")
     )
     frame["role_label"] = frame["role"].map(lambda r: role_text.get(r, r))
 
@@ -2970,9 +2974,9 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     with map_col:
         st.subheader(f"체류 지점 지도 ({method})")
         st.markdown(
-            "색상: 군집 구분 · ● 군집(채운 원) · ◌ 노이즈(점선 원)"
+            "색상: Cluster 구분 · ● Cluster(채운 원) · ◌ Noise(점선 원)"
             if method == "HDBSCAN"
-            else "색상: 군집 구분 · ● 핵심점(채운 원) · ○ 경계점(테두리 원) · ◌ 노이즈(점선 원)"
+            else "색상: Cluster 구분 · ● Core(채운 원) · ○ Border(테두리 원) · ◌ Noise(점선 원)"
         )
         show_cluster_map(cluster_points, height=520)
         st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
@@ -3293,9 +3297,9 @@ def page_visited_places(section="방문 장소와 군집 분석"):
                     st.rerun()
         if tech:
             st.markdown(
-                f"색상: 군집 구분 · ● 군집(채운 원) `{n_core:,}` · ◌ 노이즈(점선 원) `{n_noise:,}`"
+                f"색상: Cluster 구분 · ● Cluster(채운 원) `{n_core:,}` · ◌ Noise(점선 원) `{n_noise:,}`"
                 if method == "HDBSCAN"
-                else f"색상: 군집 구분 · ● 핵심점(채운 원) `{n_core:,}` · ○ 경계점(테두리 원) `{n_border:,}` · ◌ 노이즈(점선 원) `{n_noise:,}`"
+                else f"색상: Cluster 구분 · ● Core(채운 원) `{n_core:,}` · ○ Border(테두리 원) `{n_border:,}` · ◌ Noise(점선 원) `{n_noise:,}`"
             )
         else:
             st.markdown(
@@ -3311,7 +3315,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             selected_cluster=selected_cluster,
         )
         st.caption(
-            "색 테두리는 같은 군집의 점을 감싼 볼록 껍질(Convex Hull) 범위예요."
+            "색 테두리는 같은 Cluster를 감싼 Convex Hull 범위예요."
             if tech
             else "색 테두리는 같은 장소로 묶인 구역을 보여줘요."
         )
@@ -3476,7 +3480,7 @@ def main():
         "전문 용어 보기",
         value=is_tech_mode(),
         key="sidebar_tech_mode",
-        help="켜면 DBSCAN·핵심점·RMS 등 알고리즘과 통계 용어를 그대로 표시합니다.",
+        help="켜면 DBSCAN·Core/Border/Noise·RMS·Convex Hull 등 알고리즘과 통계 용어를 그대로 표시합니다.",
     )
     if sidebar_tech != is_tech_mode():
         st.session_state["tech_mode"] = sidebar_tech

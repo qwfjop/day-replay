@@ -752,3 +752,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 ### REQ-2026-12-13-124 — VersaTiles Neutrino
 - 지도와 타임라인, 방문 장소, 이동 경로 비교에 VersaTiles Neutrino(현행 별칭 Muted)를 적용했다. 세 화면이 resources.py의 동일한 스타일을 불러온다.
 - OpenLayers용 스타일 어댑터와 라이선스를 resources.py에 포함했다. 타임라인의 스타일 로딩이 실패하면 OSM 기본 타일을 표시한다.
+
+### REQ-2026-12-13-125 — 최종 제출용 앱 문구 다듬기 및 보고서 완성
+- `app.py`의 어색한 번역 용어(`제곱평균제곱근`, `볼록 껍질`, `핵심점/경계점/노이즈`)를 영어 원어(`RMS`, `Convex Hull`, `Core/Border/Noise`, `Resampling`)로 정리했다(일반 모드는 쉬운 일상 표현 유지).
+- `Day_Replay_보고서_초안.ipynb`를 학생 어조와 자연스러운 영어 기술 용어로 전면 다듬고, `AGENTS.md`의 모든 주요 질문·요구사항(461건 비교, 프라이버시, VersaTiles Neutrino, 비동기 Reverse Geocoding, Google Maps Timeline 세로 Scrubber·Shadow DOM 캐시 해결·동적 Zoom, DBSCAN 5점 표본 진단·4개 프리셋, XGBoost Interpolation 격리, 일반/전문 용어 모드, `resources.py` 분리, 메세나폴리스 샘플 조정)을 개발 과정·문제 해결·AI 질문 리스트(Antigravity + OpenAI Codex)·소감에 반영했다.
+- 보고서의 `app.py`·`resources.py` 코드 셀을 최신 파일과 바이트 단위로 동기화하고 4장의 스크린샷 첨부를 보존했으며, eTL 제출용 파일명(`유종혁_202691750_Day_Replay.ipynb`) 사본을 함께 생성했다. 23개 단위 테스트와 4개 페이지×2모드 `AppTest`를 모두 통과했다.
