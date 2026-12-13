@@ -1043,3 +1043,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - **요청:** `출처 및 안내` 페이지의 `분석 알고리즘 및 기술 용어 안내`를 해요체 문장으로 풀어서 내부 구조와 동작 방식이 이해되도록 수정.
 - **변경:** `app.py`의 `page_credits()`에서 DBSCAN(Core/Border/Noise/Convex Hull), RMS 생활 반경, Cross-Track Distance + 계층 군집 경로 구분, XGBoost 이동수단 예측, Ridge 회귀 & P90 출발 시각 추천, Reverse Geocoding의 내부 처리 흐름을 해요체 설명으로 전면 재작성.
 - **검증:** `py_compile app.py`, `unittest -v test_timeline.py test_finn.py` 21/21 통과, 보고서 노트북 동기화 완료.
+
+### REQ-2026-12-13-169
+- **요청:** `출처 및 안내`의 `분석 알고리즘 및 기술 용어 안내`를 DBSCAN, Ridge 회귀, XGBoost 3가지로 압축하고, 각 알고리즘의 실제 파라미터(DBSCAN 건물별/주변 장소별/동네별/이동 경로 비교 조건, Ridge `alpha=1.0`, XGBoost 1분 구간 특성)를 친절한 해요체로 설명.
+- **변경:** `app.py`의 `page_credits()`에서 RMS·경로 구분·P90 단독 항목·Reverse Geocoding을 정리하고, DBSCAN(`eps`/`min_samples` 프리셋 및 Core/Border/Noise/Convex Hull), Ridge 회귀(`alpha=1.0` 및 입력 특성), XGBoost(1분 구간 특성 추출 및 분류) 3개 항목으로 재구성.
+- **검증:** `py_compile app.py`, `unittest -v test_timeline.py test_finn.py` 21/21 통과, 보고서 노트북 동기화 완료.
