@@ -37,7 +37,7 @@ from importlib import reload
 import resources
 
 # Streamlit Cloud can rerun app.py while keeping imported modules in memory.
-if not {"neutrino.json", "olms.js"}.issubset(resources.RESOURCES):
+if not {"neutrino.json", "olms.js", "sample_gps_v2.zip"}.issubset(resources.RESOURCES):
     reload(resources)
 RESOURCES = resources.RESOURCES
 
@@ -1631,7 +1631,7 @@ def november():
 @st.cache_data(show_spinner=False)
 def finn():
     # Fall 2026 sample with DDP visits.
-    with ZipFile(BytesIO(asset("finn.zip"))) as archive:
+    with ZipFile(BytesIO(asset("sample_gps_v2.zip"))) as archive:
         return tuple((name, archive.read(name)) for name in archive.namelist())
 
 
