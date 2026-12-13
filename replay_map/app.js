@@ -32,7 +32,7 @@ function mount(root, setTrigger) {
     target: mapEl,
     view,
     layers: [
-      new ol.layer.Tile({source: new ol.source.OSM()}),
+      new ol.layer.Tile({className: "replay-base", source: new ol.source.OSM()}),
       ...[markers, legSource, shapes, matches, cursorSource].map(source => new ol.layer.Vector({source})),
     ],
   });

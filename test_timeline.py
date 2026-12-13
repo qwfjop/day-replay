@@ -165,7 +165,7 @@ class TimelineTests(unittest.TestCase):
     def test_full_route_export_preserves_endpoints(self):
         segments, errors = load_day(sample_uploads())
         self.assertFalse(errors)
-        day_segments = split_route(segments)[date(2026, 12, 9)]
+        day_segments = split_route(segments)[date(2026, 11, 9)]
         from app import export_gpx
         exported = read_track(export_gpx(day_segments))
         for original, restored in zip(day_segments, exported):
@@ -234,7 +234,7 @@ class TimelineTests(unittest.TestCase):
 
     def test_detect_stops_respects_duration_threshold(self):
         segments, _ = load_day(sample_uploads())
-        day5 = split_route(segments)[date(2026, 12, 9)]
+        day5 = split_route(segments)[date(2026, 11, 9)]
         short_thresh = detect_stops(day5, min_duration_s=120.0)
         long_thresh = detect_stops(day5, min_duration_s=600.0)
         self.assertGreaterEqual(len(short_thresh), len(long_thresh))

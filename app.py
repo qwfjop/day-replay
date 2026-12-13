@@ -705,7 +705,7 @@ def ensure_data_loaded():
 
 def active_dataset_label():
     if st.session_state["active_source"] == "sample":
-        return "샘플 기록 (서울 28일치)"
+        return "샘플 기록 (서울 11월 1일~30일)"
     return f"업로드한 파일 {len(st.session_state['upload_signature'])}개"
 
 
@@ -1000,7 +1000,7 @@ def page_home():
 
     with st.container(border=True):
         st.markdown("### 분석할 기록 선택")
-        source_labels = {"sample": "샘플 기록 사용 (서울대생의 4주 · 불규칙한 GPS 기록)", "upload": "내 위치 기록 올리기"}
+        source_labels = {"sample": "샘플 기록 사용 (서울대생의 11월 · 불규칙한 GPS 기록)", "upload": "내 위치 기록 올리기"}
         choice = st.radio(
             "기록 선택",
             list(source_labels),
@@ -1018,7 +1018,7 @@ def page_home():
                 clear_date_selection()
                 st.session_state.pop("upload_signature", None)
             st.caption(
-                "서울대생이 28일 동안 공학관·자연과학대학·중앙도서관을 오가고 강남·홍대·잠실까지 다닌 합성 기록입니다. "
+                "서울대생이 11월 한 달 동안 공학관·자연과학대학·중앙도서관을 오가고 강남·홍대·잠실까지 다닌 합성 기록입니다. "
                 "도로와 선로를 따라 만든 세 가지 경로에 이동 시간 차이와 GPS 공백을 넣었어요."
             )
         else:
@@ -1818,6 +1818,14 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     if not rows:
         st.info("체류 시간이 충분한 GPS 기록이 없어요.")
         return True
+    point_count = sum(len(seg) for day in route_days.values() for seg in day)
+    stay_count = sum(map(len, visits.values()))
+    st.write(f"기록 {point_count:,}점 → 체류 구간 {stay_count:,}개 → {method} 입력 {len(cluster_points):,}점")
+    st.caption(
+        f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 찾아요. "
+        "기록이 10분 넘게 끊기면 구간을 나눠요. "
+        "각 구간의 중심 좌표를 소수점 넷째 자리까지 반올림하고 같은 좌표는 한 번만 묶음 분석에 써요."
+    )
     merged_count = sum(row["체류 좌표 수"] > 1 for row in rows)
     st.caption(f"여러 좌표를 묶은 장소 {merged_count}곳 · 전체 {len(rows)}곳")
 
@@ -1838,7 +1846,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
                 st.caption(f"{label} · {regions}")
             st.write(
                 f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
-                f"체류 좌표 {row['체류 좌표 수']}개"
+                f"중복을 뺀 체류 중심점 {row['체류 좌표 수']}개"
             )
 
     top_visited = rows[0]

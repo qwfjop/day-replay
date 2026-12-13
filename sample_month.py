@@ -1,4 +1,4 @@
-"""Generate four weeks from the three road-following GPX route templates."""
+"""Generate November 2026 from the three road-following GPX route templates."""
 from datetime import datetime, timedelta
 from random import Random
 from xml.etree import ElementTree as ET
@@ -15,8 +15,8 @@ def month(folder):
                   for p in ET.parse(path).iter("trkpt")]
         templates.append(points)
     files = []
-    for i in range(28):
-        date = datetime(2026, 11, 16) + timedelta(days=i)
+    for i in range(30):
+        date = datetime(2026, 11, 1) + timedelta(days=i)
         weekend = date.weekday() >= 5
         source = templates[0 if weekend else (i + i // 7) % 3]
         if weekend:
