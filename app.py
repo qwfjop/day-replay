@@ -249,49 +249,49 @@ def compare_alternative(frame, reliable):
         st.caption("경로가 두 개 이상이고 각각 5번 이상 이동하면 예상 시간 차이를 계산해요.")
         return
     options = reliable.sort_values("중앙값(분)", ascending=False)["경로"].tolist()
-    data = frame.assign(
-        주말=frame["날짜"].map(lambda d: d.weekday() >= 5),
-        시간대=frame["출발"].str[:2].astype(int) // 4,
-    )
-    col = "소요 시간(분)"
-    days = (max(frame["날짜"]) - min(frame["날짜"])).days + 1
-    rows = []
-    for i, origin in enumerate(options):
-        first = data[data["경로"] == origin]
-        for other in options[i + 1 :]:
-            second = data[data["경로"] == other]
-            for fields in [["주말", "시간대"], ["주말"], []]:
-                if fields:
-                    groups = second.groupby(fields)[col]
-                    medians = groups.median()[groups.size() >= 5]
-                    sample = first.join(medians.rename("대체"), on=fields).dropna(subset=["대체"])
-                else:
-                    sample = first.assign(대체=second[col].median())
-                if len(sample) >= 5:
-                    break
-            delta = sample[col] - sample["대체"]
-            total = delta.sum()
-            direction = "절약" if total >= 0 else "추가"
-            basis = ["전체", "평일·주말별", "평일·주말과 4시간대별"][len(fields)]
-            row = {
-                "기존 경로": origin,
-                "대체 경로": other,
-                "비교 횟수": f"{len(sample)}회",
-                "총 예상 시간 차이": f"{duration_text(abs(total))} {direction}",
-                "1회당 차이 (중간 50%)": f"{delta.quantile(.25):+.1f} ~ {delta.quantile(.75):+.1f}분",
-            }
-            if days >= 28:
-                row["30일 환산"] = f"{duration_text(abs(total) * 30 / days)} {direction}"
-                row["1년 환산"] = f"{duration_text(abs(total) * 365 / days)} {direction}"
-            row["비교 기준"] = basis
-            rows.append(row)
-    if not rows:
-        return
     st.subheader("다른 경로를 탔다면?")
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    st.caption(
-        f"{min(frame['날짜'])} ~ {max(frame['날짜'])} 기준 · 양수(+)는 대체 경로로 바꿨을 때 절약되는 시간이에요."
-    )
+    with st.container(border=True):
+        a, b = st.columns(2)
+        origin = a.segmented_control(
+            "기존 경로", options, default=options[0], selection_mode="single", required=True
+        ) or options[0]
+        other_options = [x for x in options if x != origin][::-1]
+        other = b.segmented_control(
+            "대체 경로", other_options, default=other_options[0], selection_mode="single", required=True
+        ) or other_options[0]
+        data = frame.assign(
+            주말=frame["날짜"].map(lambda d: d.weekday() >= 5),
+            시간대=frame["출발"].str[:2].astype(int) // 4,
+        )
+        first = data[data["경로"] == origin]
+        second = data[data["경로"] == other]
+        col = "소요 시간(분)"
+        for fields in [["주말", "시간대"], ["주말"], []]:
+            if fields:
+                groups = second.groupby(fields)[col]
+                medians = groups.median()[groups.size() >= 5]
+                sample = first.join(medians.rename("대체"), on=fields).dropna(subset=["대체"])
+            else:
+                sample = first.assign(대체=second[col].median())
+            if len(sample) >= 5:
+                break
+        delta = sample[col] - sample["대체"]
+        days = (max(frame["날짜"]) - min(frame["날짜"])).days + 1
+        total = delta.sum()
+        direction = "절약" if total >= 0 else "추가"
+        if days >= 28:
+            m1, m2, m3 = st.columns(3)
+            m1.metric(f"{len(sample)}회 예상 {direction} 시간", duration_text(abs(total)))
+            m2.metric("30일 환산", f"{duration_text(abs(total) * 30 / days)} {direction}")
+            m3.metric("1년 환산", f"{duration_text(abs(total) * 365 / days)} {direction}")
+        else:
+            st.metric(f"{len(sample)}회 예상 {direction} 시간", duration_text(abs(total)))
+        st.write(
+            f"한 번당 차이의 중간 50%는 {delta.quantile(.25):+.1f} ~ {delta.quantile(.75):+.1f}분이에요. 양수는 절약한 시간이에요."
+        )
+        st.caption(
+            f"{min(frame['날짜'])} ~ {max(frame['날짜'])} · 기존 {len(first)}회 중 {len(sample)}회 비교"
+        )
 
 
 def departure_plan(frame, minutes):
@@ -539,7 +539,6 @@ def show_trips(trips):
         frame["경로"] = route_labels(frame["path"].tolist(),threshold)
         pair_frame = frame
         stats = route_stats(frame)
-        stats["가까이 지난 역"] = station_hints(frame)
         selection_key = f"route-choice-{dataset_key()}-{origin}-{target}-{threshold}"
         table_key = f"route-table-{selection_key}"
 
@@ -562,7 +561,7 @@ def show_trips(trips):
             ],
         )
         display_stats = display_stats[
-            ["색", "경로", "횟수", "중앙값(분)", "최단 ~ 최장(분)", "표준편차(분)", "가까이 지난 역"]
+            ["색", "경로", "횟수", "중앙값(분)", "최단 ~ 최장(분)", "표준편차(분)"]
         ]
         st.dataframe(
             display_stats,
@@ -573,7 +572,7 @@ def show_trips(trips):
             column_config={"색": st.column_config.ImageColumn("색", width="small")},
         )
         st.caption(
-            "표의 행을 누르면 오른쪽 지도에서 해당 경로만 볼 수 있어요. 색점은 지도의 경로 색과 같아요. 경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요."
+            "표의 행을 누르면 오른쪽 지도에서 해당 경로만 볼 수 있어요. 색점은 지도의 경로 색과 같아요."
         )
         reliable = stats[stats["횟수"] >= 5]
         if len(reliable) > 1:
@@ -890,30 +889,6 @@ def show_overview(rows, trips, budgets, visits, names):
         st.subheader("자주 반복한 방문")
         for (key, weekday, hour), days in shown:
             st.write(f"{'월화수목금토일'[weekday]}요일 {hour}시대 · {names[key]} · {len(days)}일")
-
-
-def station_hints(frame):
-    from scipy.spatial import cKDTree
-
-    stations = json.loads(asset("stations.json"))
-    scale = np.array([88400, 111320])
-    tree = cKDTree(np.array([row[:2] for row in stations]) * scale)
-    rates = {}
-    for route, group in frame.groupby("경로"):
-        hits = Counter()
-        for path in group["path"]:
-            matches = tree.query_ball_point(np.array(path[1:-1]).reshape(-1, 2) * scale, 150)
-            hits.update({stations[j][2] for nearby in matches for j in nearby})
-        rates[route] = {name: count / len(group) for name, count in hits.items()}
-    result = []
-    for route, freq in rates.items():
-
-        def contrast(name):
-            return freq[name] - max((r.get(name, 0) for k, r in rates.items() if k != route), default=0)
-
-        candidates = sorted(n for n in freq if freq[n] >= 0.5 and contrast(n) > 0.25)
-        result.append(max(candidates, key=contrast) + "역" if candidates else "—")
-    return result
 
 
 # ---------------------------------------------------------------------------

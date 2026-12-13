@@ -860,3 +860,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `show_trips()` 표에서 `P90 (분)` 대신 `최단 ~ 최장(분)` 열을 넣어 표 하나로 경로별 핵심 통계를 완결하고, 아래 중복 `st.metric` 3개와 `비교할 경로` 드롭다운 제거(경로 선택 시에만 `전체 경로 보기` 버튼 노출).
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 표 열(`색`, `경로`, `횟수`, `중앙값(분)`, `최단 ~ 최장(분)`, `표준편차(분)`, `가까이 지난 역`)·중복 지표 제거 확인.
+
+- `REQ-2026-12-13-141` (2026-12-13 KST):
+  - 요청: `다른 경로를 탔다면?`을 표 대신 바로 클릭 선택(`segmented_control`) + 큰 글자 지표(`예상 절약 시간`, `30일 환산`, `1년 환산`) 스타일로 바꾸고 `비교 기준` 문구를 제거하며, `가까이 지난 역` 열과 번들된 지하철역 좌표 데이터(`stations.json`)도 완전히 제거.
+  - 반영:
+    - `app.py` `compare_alternative()`를 2열 `st.segmented_control` + 3열 큰 `st.metric`(`예상 절약 시간`, `30일 환산`, `1년 환산`) + 중간 50% 차이 문구로 개편(`비교 기준` 제거).
+    - `app.py`에서 `station_hints()`와 `가까이 지난 역` 열/캡션 제거, `resources.py`에서 번들 `stations.json` 제거, `test_finn.py`에서 `station_hints` 검증 제거.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 `stations.json` 미포함·`30일 환산`/`1년 환산` 지표 확인.

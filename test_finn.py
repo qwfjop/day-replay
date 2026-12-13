@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 import app
-from app import summarize, route_labels, station_hints, period_labels
+from app import summarize, route_labels, period_labels
 
 
 class FinnTest(unittest.TestCase):
@@ -90,7 +90,6 @@ class FinnTest(unittest.TestCase):
         counts = frame["경로"].value_counts()
         self.assertGreaterEqual(len(counts), 2)
         self.assertGreaterEqual(counts.iloc[0], 10)
-        self.assertIn("관악산역", set(station_hints(frame)))
 
 
 class SamplePickerTest(unittest.TestCase):
