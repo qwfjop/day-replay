@@ -2571,7 +2571,7 @@ def render_motion(stats):
         )
 
 
-def show_cluster_map(points, height=780, cluster_names=None):
+def show_cluster_map(points, height=780, cluster_names=None, selected_cluster=None):
     frame = pd.DataFrame(points)
     palette = [
         (43, 108, 176), (192, 86, 33), (44, 122, 123), (107, 70, 193), (184, 50, 128),
@@ -2591,7 +2591,13 @@ def show_cluster_map(points, height=780, cluster_names=None):
         hull = ConvexHull(padded)
         boundary = [padded[index] for index in hull.vertices]
         color = palette[int(cluster) % len(palette)]
-        outlines.append({"boundary": boundary, "fill": [*color, 22], "stroke": [*color, 145]})
+        if selected_cluster is None:
+            fill_a, stroke_a = 22, 145
+        elif int(cluster) == selected_cluster:
+            fill_a, stroke_a = 45, 235
+        else:
+            fill_a, stroke_a = 12, 70
+        outlines.append({"boundary": boundary, "fill": [*color, fill_a], "stroke": [*color, stroke_a]})
 
     if "role" not in frame.columns:
         frame["role"] = frame["cluster"].map(lambda c: "core" if c >= 0 else "noise")
@@ -2657,11 +2663,20 @@ def show_cluster_map(points, height=780, cluster_names=None):
             pickable=True,
         ))
 
-    focus_df = frame[frame["cluster"] >= 0]
-    if focus_df.empty:
-        focus_df = frame
-    view = pdk.data_utils.compute_view(focus_df[["lon", "lat"]].to_numpy(), view_proportion=0.88)
-    view.zoom = min(view.zoom, 15.5)
+    if selected_cluster is not None:
+        focus_df = frame[frame["cluster"] == selected_cluster]
+        if focus_df.empty:
+            focus_df = frame[frame["cluster"] >= 0]
+        if focus_df.empty:
+            focus_df = frame
+        view = pdk.data_utils.compute_view(focus_df[["lon", "lat"]].to_numpy(), view_proportion=0.72)
+        view.zoom = max(11.0, min(view.zoom, 15.5))
+    else:
+        focus_df = frame[frame["cluster"] >= 0]
+        if focus_df.empty:
+            focus_df = frame
+        view = pdk.data_utils.compute_view(focus_df[["lon", "lat"]].to_numpy(), view_proportion=0.88)
+        view.zoom = min(view.zoom, 15.5)
     st.pydeck_chart(
         pdk.Deck(
             layers=layers,
@@ -2678,6 +2693,7 @@ def show_cluster_map(points, height=780, cluster_names=None):
             },
         ),
         height=height,
+        key=f"cluster-map-{selected_cluster}",
     )
 
 
@@ -3021,49 +3037,74 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             st.write(f"전체 위치 {point_count:,}개 중 머문 구간 {stay_count:,}개를 분석해 자주 간 장소를 묶었어요.")
             st.caption(f"반경 30m 안에 {stop_min_minutes:g}분 이상 머문 곳을 기준으로 계산해요.")
         clusters = [row for row in rows if isinstance(row["_key"], int)]
+        valid_cluster_keys = {row["_key"] for row in clusters}
+        selected_cluster = st.session_state.get("selected_cluster_key")
+        if selected_cluster not in valid_cluster_keys:
+            selected_cluster = None
+            st.session_state["selected_cluster_key"] = None
         st.caption(f"여러 좌표를 묶은 장소 {len(clusters)}곳 · 전체 {len(rows)}곳")
 
         st.subheader("묶인 장소별 방문 기록")
+        st.caption("장소를 누르면 오른쪽 지도가 해당 위치로 이동해요.")
         if not clusters:
             st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
         else:
             with st.container(height=460, border=False):
                 for row in clusters:
-                    with st.container(border=True):
-                        st.text(row["장소명"])
-                        if row["지역"]:
-                            regions = " · ".join(row["지역"])
-                            label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
-                            st.caption(f"{label} · {regions}")
-                        if tech:
-                            st.write(
-                                f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
-                                f"고유 표본 {row['체류 좌표 수']}개"
-                            )
-                        else:
-                            st.write(f"방문 {row['방문 횟수']}회 · 총 머문 시간 {row['총 체류 시간 (분)']:g}분")
+                    is_sel = selected_cluster == row["_key"]
+                    lines = [f"**{row['장소명']}**"]
+                    if row["지역"]:
+                        regions = " · ".join(row["지역"])
+                        label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
+                        lines.append(f"{label} · {regions}")
+                    if tech:
+                        lines.append(
+                            f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
+                            f"고유 표본 {row['체류 좌표 수']}개"
+                        )
+                    else:
+                        lines.append(f"방문 {row['방문 횟수']}회 · 총 머문 시간 {row['총 체류 시간 (분)']:g}분")
+                    if st.button(
+                        "  \n".join(lines),
+                        key=f"cluster-card-{row['_key']}",
+                        width="stretch",
+                        type="primary" if is_sel else "secondary",
+                    ):
+                        st.session_state["selected_cluster_key"] = None if is_sel else row["_key"]
+                        st.rerun()
 
     with right_col:
         role_counts = Counter(p["role"] for p in cluster_points)
         n_core = role_counts.get("core", 0)
         n_border = role_counts.get("border", 0)
         n_noise = role_counts.get("noise", 0)
+        map_hdr_left, map_hdr_right = st.columns([3.5, 1.2], vertical_alignment="center")
+        with map_hdr_left:
+            st.subheader(f"체류 지점 지도 ({method})" if tech else "자주 머문 장소 지도")
+        with map_hdr_right:
+            if selected_cluster is not None:
+                if st.button("전체 군집 보기" if tech else "전체 장소 보기", width="stretch"):
+                    st.session_state["selected_cluster_key"] = None
+                    st.rerun()
         if tech:
-            st.subheader(f"체류 지점 지도 ({method})")
             st.markdown(
                 f"색상: 군집 구분 · ● 군집(채운 원) `{n_core:,}` · ◌ 노이즈(점선 원) `{n_noise:,}`"
                 if method == "HDBSCAN"
                 else f"색상: 군집 구분 · ● 핵심점(채운 원) `{n_core:,}` · ○ 경계점(테두리 원) `{n_border:,}` · ◌ 노이즈(점선 원) `{n_noise:,}`"
             )
         else:
-            st.subheader("자주 머문 장소 지도")
             st.markdown(
                 f"색상: 장소 구분 · ● 자주 머문 곳(채운 원) `{n_core:,}` · ◌ 가끔 들른 곳(점선 원) `{n_noise:,}`"
                 if method == "HDBSCAN"
                 else f"색상: 장소 구분 · ● 중심 위치(채운 원) `{n_core:,}` · ○ 주변 위치(테두리 원) `{n_border:,}` · ◌ 가끔 들른 곳(점선 원) `{n_noise:,}`"
             )
         cluster_names = {row["_key"]: row["장소명"] for row in rows if isinstance(row["_key"], int)}
-        show_cluster_map(cluster_points, height=780, cluster_names=cluster_names)
+        show_cluster_map(
+            cluster_points,
+            height=780,
+            cluster_names=cluster_names,
+            selected_cluster=selected_cluster,
+        )
         st.caption(
             "색 테두리는 같은 군집의 점을 감싼 볼록 껍질(Convex Hull) 범위예요."
             if tech
