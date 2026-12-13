@@ -936,3 +936,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `page_home()`과 `main()`에서 `샘플 기록 사용` 탭에서는 `3개월 샘플 기록으로 분석하기`, `내 위치 기록 올리기` 탭에서는 `내가 올린 기록으로 분석하기`(업로드 완료 시 활성화되어 업로드 기록 그대로 `생활 패턴` 분석으로 이동)로 동작하도록 수정.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_home`·`page_map_timeline`·`page_commute` 예외 0건 및 `[27, 18, 7]` 순수 분리 확인.
+
+- `REQ-2026-12-13-150` (2026-12-13 KST):
+  - 요청: 홈 화면의 `통학 경로 비교와 생활 패턴을 바로 체험해 보세요.` 문구 제거.
+  - 반영: `app.py` `page_home()` 캡션에서 해당 문구 삭제, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).

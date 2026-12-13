@@ -2145,7 +2145,7 @@ def page_home():
             if st.session_state["active_source"] != "sample":
                 activate_sample("finn")
                 st.rerun()
-            st.caption("서울 마포구~관악구·동대문 일대를 오간 3개월(91일) 샘플 기록입니다. 통학 경로 비교와 생활 패턴을 바로 체험해 보세요.")
+            st.caption("서울 마포구~관악구·동대문 일대를 오간 3개월(91일) 샘플 기록입니다.")
         else:
             st.caption(
                 "업로드한 파일은 현재 세션의 임시 메모리에서 처리하며 디스크에 저장하지 않습니다. "
