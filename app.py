@@ -1,6 +1,7 @@
 """Day Replay — Location History Explorer."""
 
 from bisect import bisect_left, bisect_right
+import calendar
 import csv
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -1335,6 +1336,197 @@ def route_map_component():
     )
 
 
+def month_bar_data(route_days, active_day):
+    """선택한 연·월의 날짜별 이동 거리(km) 막대 데이터를 만든다."""
+    if active_day is None:
+        return []
+    days_in_month = calendar.monthrange(active_day.year, active_day.month)[1]
+    bars = []
+    for day_num in range(1, days_in_month + 1):
+        d = date(active_day.year, active_day.month, day_num)
+        segs = route_days.get(d, [])
+        dist_m = 0.0
+        for seg in segs:
+            if seg and seg[0].kind != "visit":
+                for prev, curr in zip(seg, seg[1:]):
+                    dist_m += haversine_meters(prev.coordinate, curr.coordinate)
+        bars.append(
+            {
+                "day_num": day_num,
+                "iso": d.isoformat(),
+                "km": round(dist_m / 1000.0, 2),
+                "has_data": bool(segs),
+                "selected": d == active_day,
+                "label": f"{active_day.month}월 {day_num}일 · {dist_m / 1000.0:.1f} km" if segs else f"{active_day.month}월 {day_num}일 · 기록 없음",
+            }
+        )
+    return bars
+
+
+def month_bars_component():
+    return st.components.v2.component(
+        "day_replay_month_bars",
+        html='<div class="mb-strip" role="list" aria-label="월별 이동 거리"></div>',
+        css="""
+        .mb-strip {
+          display: flex; align-items: flex-end; gap: 2px;
+          height: 46px; padding: 6px 2px 2px;
+          border-bottom: 1px solid #e8eaed; box-sizing: border-box;
+        }
+        .mb-bar {
+          flex: 1 1 0; min-width: 4px; border: none; padding: 0;
+          border-radius: 2px 2px 0 0; background: #e8eaed;
+          height: 3px; cursor: default; transition: background 0.12s ease;
+        }
+        .mb-bar.has-data { background: #90caf9; cursor: pointer; }
+        .mb-bar.has-data:hover { background: #42a5f5; }
+        .mb-bar.is-selected { background: #1a73e8; }
+        """,
+        js="""
+        export default function render({parentElement, data, setTriggerValue}) {
+          const strip = parentElement.querySelector(".mb-strip");
+          if (!strip || !data || !Array.isArray(data.bars)) return;
+          const bars = data.bars;
+          const maxKm = Math.max(1, ...bars.map(b => b.km || 0));
+          strip.textContent = "";
+          for (const bar of bars) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "mb-bar" + (bar.has_data ? " has-data" : "") + (bar.selected ? " is-selected" : "");
+            btn.title = bar.label;
+            btn.setAttribute("aria-label", bar.label);
+            if (bar.has_data) {
+              const pct = Math.max(16, Math.round((bar.km / maxKm) * 100));
+              btn.style.height = pct + "%";
+              btn.addEventListener("click", () => setTriggerValue("day", bar.iso));
+            } else {
+              btn.disabled = true;
+            }
+            strip.appendChild(btn);
+          }
+        }
+        """,
+    )
+
+
+def timeline_rail_component():
+    return st.components.v2.component(
+        "day_replay_timeline",
+        html='<div class="gtl-list" role="list" aria-label="일간 타임라인"></div>',
+        css="""
+        .gtl-list {
+          max-height: 62vh; overflow-y: auto;
+          background: #ffffff; border: 1px solid #e0e3e7;
+          border-radius: 10px; font-family: system-ui, -apple-system, sans-serif;
+          color: #202124;
+        }
+        .gtl-item {
+          display: grid; grid-template-columns: 44px 1fr auto;
+          align-items: stretch; gap: 8px;
+          width: 100%; border: none; border-bottom: 1px solid #f1f3f4;
+          background: transparent; text-align: left;
+          padding: 0 12px 0 8px; cursor: pointer;
+          transition: background 0.12s ease;
+        }
+        .gtl-item:last-child { border-bottom: none; }
+        .gtl-item:hover { background: #f8f9fa; }
+        .gtl-item.is-selected { background: #e8f0fe; }
+        .gtl-rail {
+          position: relative; display: flex;
+          align-items: center; justify-content: center;
+          min-height: 54px;
+        }
+        .gtl-rail::before {
+          content: ""; position: absolute; top: 0; bottom: 0; left: 50%;
+          width: 4px; transform: translateX(-50%);
+          background: var(--rail-color, #1a73e8);
+        }
+        .gtl-item:first-child .gtl-rail::before { top: 50%; }
+        .gtl-item:last-child .gtl-rail::before { bottom: 50%; }
+        .gtl-badge {
+          position: relative; z-index: 1;
+          width: 28px; height: 28px; border-radius: 50%;
+          display: flex; align-items: center; justify-content: center;
+          font-size: 14px; background: #ea4335; color: #fff;
+          box-shadow: 0 1px 2px rgba(0,0,0,0.18);
+        }
+        .gtl-item.is-move .gtl-rail { min-height: 44px; }
+        .gtl-item.is-move .gtl-badge {
+          width: 22px; height: 22px; font-size: 12px;
+          background: #ffffff; color: #3c4043;
+          border: 2px solid var(--rail-color, #1a73e8);
+          box-shadow: none;
+        }
+        .gtl-body {
+          display: flex; flex-direction: column; justify-content: center;
+          padding: 9px 0; min-width: 0;
+        }
+        .gtl-title {
+          font-size: 13.5px; font-weight: 600; color: #202124;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .gtl-item.is-move .gtl-title { font-size: 12.5px; font-weight: 500; color: #3c4043; }
+        .gtl-sub {
+          font-size: 11.5px; color: #5f6368; margin-top: 2px;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .gtl-time {
+          display: flex; align-items: center;
+          font-size: 11.5px; color: #5f6368; white-space: nowrap;
+          font-variant-numeric: tabular-nums; padding: 9px 0;
+        }
+        """,
+        js="""
+        export default function render({parentElement, data, setTriggerValue}) {
+          const list = parentElement.querySelector(".gtl-list");
+          if (!list || !data || !Array.isArray(data.items)) return;
+          const selected = data.selected || "";
+          list.textContent = "";
+          for (const item of data.items) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "gtl-item " + (item.kind === "stop" ? "is-stop" : "is-move")
+              + (item.id === selected ? " is-selected" : "");
+            btn.style.setProperty("--rail-color", item.color || "#1a73e8");
+
+            const rail = document.createElement("div");
+            rail.className = "gtl-rail";
+            const badge = document.createElement("span");
+            badge.className = "gtl-badge";
+            badge.textContent = item.icon || "📍";
+            rail.appendChild(badge);
+
+            const body = document.createElement("div");
+            body.className = "gtl-body";
+            const title = document.createElement("div");
+            title.className = "gtl-title";
+            title.textContent = item.title;
+            body.appendChild(title);
+            if (item.subtitle) {
+              const sub = document.createElement("div");
+              sub.className = "gtl-sub";
+              sub.textContent = item.subtitle;
+              body.appendChild(sub);
+            }
+
+            const time = document.createElement("div");
+            time.className = "gtl-time";
+            time.textContent = item.time || "";
+
+            btn.appendChild(rail);
+            btn.appendChild(body);
+            btn.appendChild(time);
+            btn.addEventListener("click", () => {
+              const nextVal = item.id === selected ? "" : item.id;
+              setTriggerValue("pick", nextVal);
+            });
+            list.appendChild(btn);
+          }
+        }
+        """,
+    )
+
+
 def select_area_day(row, day):
     st.session_state["area_requested_day"] = row["day"]
     st.session_state["area_focus"] = row
@@ -2217,29 +2409,46 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
     elif job is not None:
         completed, total, results, error_count, done = job.snapshot()
         if not done:
-            st.caption(f"장소명을 가져오고 있습니다... ({completed}/{total})")
-        elif job.provider == "공개 Nominatim":
-            st.caption(f"OpenStreetMap Nominatim 조회 완료 · [이용 정책]({NOMINATIM_POLICY_URL})")
-        elif job.provider == KAKAO_PROVIDER:
-            st.caption("카카오맵 로컬 API 조회 완료 · 장소 정보 출처: 카카오")
-        else:
-            st.caption(f"{job.provider} 조회 완료")
+            st.caption(f"장소명을 가져오고 있어요. ({completed}/{total})")
         if error_count:
             st.warning(f"{job.provider}에서 일부 장소({error_count}곳)를 불러오지 못했습니다.")
 
     events = []
     for index, stop in enumerate(stats.stops):
         mins = stop.duration_seconds / 60.0
-        label = f"⏸️ {stop.start:%H:%M}–{stop.end:%H:%M} · 체류 지점 {index + 1} ({mins:.0f}분)"
         place = results.get(coord_key(stop.coordinate))
-        if place:
-            label = f"{label} · {place.name}"
-        events.append((stop.start, label, "stop", index))
-    # AI가 이동수단을 예측한 경로는 이동 구간마다, 예측하지 못한 경로는 통째로 한 항목으로 보인다.
+        title = place.name if place else f"체류 지점 {index + 1}"
+        lat, lon = stop.coordinate
+        subtitle = f"체류 {mins:.0f}분 · 기록점 {stop.point_count}개 · {lat:.4f}, {lon:.4f}"
+        events.append((
+            stop.start,
+            {
+                "id": f"stop:{index}",
+                "kind": "stop",
+                "icon": "📍",
+                "color": "#1a73e8",
+                "title": title,
+                "subtitle": subtitle,
+                "time": f"{stop.start:%H:%M}–{stop.end:%H:%M}",
+            },
+        ))
     for index, leg in enumerate(flat_legs(stats)):
-        label = (f"{leg.label} · {leg.start:%H:%M}–{leg.end:%H:%M} · "
-                 f"{leg.distance_m / 1000:.1f} km · 평균 {leg.speed_kmh:.0f} km/h")
-        events.append((leg.start, label, "leg", index))
+        mins = max(1, round((leg.end - leg.start).total_seconds() / 60.0))
+        parts = leg.label.split(" ", 1)
+        icon = parts[0] if len(parts) == 2 else "〰️"
+        mode_name = parts[1] if len(parts) == 2 else leg.label
+        events.append((
+            leg.start,
+            {
+                "id": f"leg:{index}",
+                "kind": "leg",
+                "icon": icon,
+                "color": MODE_COLORS.get(leg.mode, "#1a73e8"),
+                "title": f"{mode_name} · {leg.distance_m / 1000:.1f} km · {mins}분",
+                "subtitle": f"평균 {leg.speed_kmh:.0f} km/h",
+                "time": f"{leg.start:%H:%M}–{leg.end:%H:%M}",
+            },
+        ))
     for index, segment in enumerate(day_segments):
         if segment[0].kind == "visit" or stats.legs.get(index):
             continue
@@ -2247,87 +2456,122 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
         first = min(times) if times else None
         duration = f"{first:%H:%M}–{max(times):%H:%M}" if first else "시각 미상"
         label = "이동 끝점" if segment[0].kind == "activity" else "경로 구간"
-        events.append((first, f"{segment_transport(segment)} · {duration} · {label} {index + 1}", "track", index))
+        transport = segment_transport(segment)
+        parts = transport.split(" ", 1)
+        icon = parts[0] if len(parts) == 2 else "〰️"
+        events.append((
+            first,
+            {
+                "id": f"track:{index}",
+                "kind": "track",
+                "icon": icon,
+                "color": "#5f6368",
+                "title": f"{transport} · {label} {index + 1}",
+                "subtitle": f"기록점 {len(segment)}개",
+                "time": duration,
+            },
+        ))
     events.sort(key=lambda event: event[0] or datetime.max.replace(tzinfo=SEOUL))
 
-    st.subheader("타임라인")
-    gaps = prediction_gaps(day_segments, stats.stops)
-    if gaps:
-        with st.expander(f"이동수단을 알 수 없는 구간 {len(gaps)}개"):
-            st.dataframe(gaps, hide_index=True, width="stretch")
-
-    track_count = sum(kind in ("leg", "track") for _, _, kind, _ in events)
-    st.caption(f"체류 지점 {len(stats.stops)}곳 · 이동 구간 {track_count}개 · 한국 시간")
     key = timeline_selection_key(day)
     if not events:
         st.info("이 날짜에 표시할 기록이 없습니다.")
     else:
-        labels = {f"{kind}:{index}": label for _, label, kind, index in events}
-        value = st.session_state.get(key)
-        if value is not None and value not in labels:
-            st.session_state.pop(key, None)
-        picked = st.radio(
-            "타임라인 항목", list(labels), index=None,
-            format_func=labels.__getitem__, label_visibility="collapsed", key=key,
+        items = [item for _, item in events]
+        valid_ids = {item["id"] for item in items}
+        current = st.session_state.get(key)
+        if current is not None and current not in valid_ids:
+            st.session_state[key] = None
+            current = None
+        rail_res = timeline_rail_component()(
+            key=f"rail-{key}",
+            data={"items": items, "selected": current or ""},
+            on_pick_change=lambda: None,
         )
-        if picked is None:
-            return done
-        _, _, selected_kind, selected_index = next(
-            event for event in events if f"{event[2]}:{event[3]}" == picked
-        )
-        if selected_kind == "stop":
-            stop = stats.stops[selected_index]
-            lat, lon = stop.coordinate
-            st.info(
-                f"**체류 지점 {selected_index + 1}** · {stop.start:%H:%M}–{stop.end:%H:%M} "
-                f"({stop.duration_seconds / 60:.1f}분, 기록점 {stop.point_count}개) · `{lat:.5f}, {lon:.5f}`"
-            )
-            key = coord_key(stop.coordinate)
-            if key in results:
-                place = results[key]
-                if place:
-                    st.text(place.name)
-                else:
-                    st.caption("이 좌표에서 건물명이나 주소를 찾지 못했습니다.")
-            elif job is not None and not done:
-                st.caption("이 지점의 장소명을 불러오는 중입니다...")
-        elif selected_kind == "leg":
-            leg = flat_legs(stats)[selected_index]
-            st.info(
-                f"**{leg.label}** · {leg.start:%H:%M}–{leg.end:%H:%M} "
-                f"({(leg.end - leg.start).total_seconds() / 60:.0f}분) · {leg.distance_m / 1000:.2f} km · "
-                f"평균 {leg.speed_kmh:.1f} km/h · 기록점 {len(leg.coords)}개"
-            )
-        else:
-            st.caption(f"이 구간의 위치 기록점 {len(day_segments[selected_index])}개")
+        if rail_res and "pick" in rail_res and rail_res["pick"] is not None:
+            picked = rail_res["pick"] or None
+            if picked != current:
+                st.session_state[key] = picked
+                st.rerun()
 
     if results:
-        st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
+        source_note = "카카오" if (job and job.provider == KAKAO_PROVIDER) else "OpenStreetMap"
+        st.caption(f"장소 출처 · {source_note} · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
     return done
 
 
 @st.fragment(run_every=1.5)
 def _render_live_timeline(day, day_segments, stats, job, disabled_msg):
-    key = timeline_selection_key(day)
-    previous = st.session_state.get(f"rendered-{key}")
     done = _render_timeline_body(day, day_segments, stats, job, disabled_msg)
-    selected = st.session_state.get(key)
-    st.session_state[f"rendered-{key}"] = selected
-    if done or selected != previous:
+    if done:
         st.rerun()
 
 
 def page_map_timeline():
-    st.title("🗺️ 지도와 타임라인")
-    timeline_col, map_col = st.columns([2, 3], gap="large")
-    with timeline_col:
-        route_days, _, day, stop_min_minutes = render_analysis_controls(stacked=True)
-        if route_days is None:
-            return
-        day_segments = route_days.get(day, [])
-        stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
+    ensure_data_loaded()
+    segments = st.session_state["active_segments"]
+    errors = st.session_state["active_errors"]
+    for error in errors:
+        st.warning(error)
+    if not segments:
+        st.info("불러온 위치 기록이 없습니다. **홈**에서 샘플 기록을 선택하거나 GPX·Google 타임라인 JSON을 올려 주세요.")
+        return
 
-        render_kpis(stats, compact=True)
+    route_days = split_route(segments)
+    dates = get_sorted_days(route_days)
+    if not dates:
+        st.info("불러온 파일에 경로 기록점이 없습니다.")
+        return
+    dated = sorted(d for d in dates if d is not None)
+
+    timeline_col, map_col = st.columns([1.15, 2.25], gap="medium")
+    with timeline_col:
+        with st.container(border=True):
+            hdr_left, hdr_mid, hdr_right = st.columns([3, 1.3, 1])
+            with hdr_left:
+                st.markdown("#### 🗺️ 타임라인")
+            with hdr_mid:
+                if dated and st.button("최신일", width="stretch"):
+                    st.session_state["area_requested_day"] = dated[-1]
+                    st.rerun()
+            with hdr_right:
+                with st.popover("⚙️"):
+                    stop_min_minutes = st.slider(
+                        "최소 체류 시간 (분)", 1, 10, st.session_state["stop_min_minutes"], 1,
+                        help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
+                    )
+                    st.session_state["stop_min_minutes"] = stop_min_minutes
+
+            day = render_record_calendar(dates)
+            stop_min_minutes = st.session_state["stop_min_minutes"]
+
+            if day is not None:
+                cache_key = (dataset_key(), day.year, day.month)
+                cache = st.session_state.setdefault("month_bars_cache", {})
+                if cache_key not in cache:
+                    cache[cache_key] = month_bar_data(route_days, day)
+                bars = [
+                    {**bar, "selected": bar["iso"] == day.isoformat()}
+                    for bar in cache[cache_key]
+                ]
+                bar_res = month_bars_component()(
+                    key=f"month-bars-{day.year}-{day.month}",
+                    data={"bars": bars},
+                    on_day_change=lambda: None,
+                )
+                clicked_iso = bar_res.get("day") if bar_res else None
+                if clicked_iso and clicked_iso != day.isoformat():
+                    st.session_state["area_requested_day"] = date.fromisoformat(clicked_iso)
+                    st.session_state[timeline_selection_key(day)] = None
+                    st.rerun()
+
+            day_segments = route_days.get(day, [])
+            stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
+            st.caption(
+                f"**{stats.distance_km:.2f} km** · 이동 {format_minutes(stats.moving_seconds)} · "
+                f"평균 {stats.avg_moving_kmh:.1f} km/h · 체류 {len(stats.stops)}곳"
+            )
+
         job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, priority_day=day)
 
         if "clear_timeline_selection" in st.session_state:
@@ -2340,9 +2584,13 @@ def page_map_timeline():
             _render_timeline_body(day, day_segments, stats, job, disabled_msg)
 
     with map_col:
-        st.header("지도")
         show_map(route_days, day, stats, st.session_state.get(timeline_selection_key(day)))
-        render_motion(stats)
+        with st.expander("📈 이동 흐름 · 시간별 속도 & 이동수단 요약", expanded=False):
+            render_motion(stats)
+        gaps = prediction_gaps(day_segments, stats.stops)
+        if gaps:
+            with st.expander(f"이동수단을 알 수 없는 구간 {len(gaps)}개", expanded=False):
+                st.dataframe(gaps, hide_index=True, width="stretch")
 
 
 def render_motion(stats):

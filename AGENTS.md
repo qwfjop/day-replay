@@ -674,3 +674,15 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 ### REQ-2026-12-13-101 — 샘플 이동 보간
 
 - 세 샘플의 이동 좌표 사이를 15초 간격으로 선형 보간한다. 10분 초과 공백과 20m 미만 이동은 유지하고 업로드에는 적용하지 않는다. computing에서 기존 테스트 22개 통과. 보간점은 실제 관측값이 아니므로 AI 예측의 신뢰도는 검증되지 않았다.
+
+### REQ-2026-12-13-102 — 최근 변경 사항(REQ-052~101) 점검
+
+- 사용자가 그동안 변경된 내용을 확인해 달라고 요청했다.
+- `기말과제` 파일 목록, `git status`·`git log`(최신 커밋 `51df0a2`, `origin/main`과 동기화·작업 트리 깨끗함), `AGENTS.md`(현재 상태와 REQ-2026-12-12-052~REQ-2026-12-13-101)를 읽어 주요 변경 사항과 남은 제출 작업을 정리했다.
+- 변경 파일은 이 문서뿐이며 앱·테스트·배포 화면은 새로 실행하지 않았다. 배포 앱 브라우저 최종 확인, 보고서(`EC_final_2026_2.ipynb`) 작성, 제출 ZIP 패키징 및 eTL 제출이 남아 있다.
+
+### REQ-2026-12-13-103 — 지도와 타임라인 Google Maps 타임라인(웹) 스타일 UI 개편
+
+- 사용자가 **지도와 타임라인** 화면을 Google Maps 타임라인(웹 버전) 스타일로 개편해 달라고 요청했고, 계획 확인을 통해 다른 분석 페이지는 유지하고 월별 클릭 가능 막대 그래프와 1줄 요약 + 접이식 이동 흐름 구성을 확정했다.
+- `app.py`에 `month_bar_data`, `month_bars_component`(`day_replay_month_bars`), `timeline_rail_component`(`day_replay_timeline`)를 추가했다. 왼쪽 패널 상단에 `최신일` 버튼·`⚙️` 최소 체류 시간 팝오버·연/월/일 선택·월별 일간 이동 거리 파란 막대(클릭 시 날짜 이동)·1줄 요약 지표를 두고, 아래에 스크롤 가능한 세로 레일 타임라인(체류 장소 카드 + 이동수단 색 레일 커넥터, 클릭 시 지도 포커스/해제)을 배치했다. 오른쪽에는 OpenLayers 지도를 바로 띄우고 아래에 접이식 `📈 이동 흐름`과 미분류 구간 표를 두었다.
+- `test_timeline.py`에 `month_bar_data` 단위 테스트를 추가했다. `computing` 환경에서 `py_compile`, `unittest -v test_timeline.py test_finn.py`(23/23 통과), `AppTest.from_string`으로 `page_map_timeline` 예외 없음 확인 후 `qwfjop/day-replay`의 `main`에 푸시한다. 배포 화면 브라우저 확인, 보고서 작성, ZIP 패키징 및 eTL 제출이 남아 있다.

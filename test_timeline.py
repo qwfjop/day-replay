@@ -303,6 +303,20 @@ class TimelineTests(unittest.TestCase):
             mock_fn.assert_not_called()
         self.assertFalse(cancelled.done)
 
+    def test_month_bar_data_builds_calendar_days_and_highlights_active_day(self):
+        from app import month_bar_data
+        route_days = split_route(read_track(self.gpx))
+        self.assertEqual(month_bar_data(route_days, None), [])
+        bars = month_bar_data(route_days, date(2026, 12, 10))
+        self.assertEqual(len(bars), 31)
+        day10 = bars[9]
+        day1 = bars[0]
+        self.assertTrue(day10["selected"])
+        self.assertTrue(day10["has_data"])
+        self.assertFalse(day1["selected"])
+        self.assertFalse(day1["has_data"])
+        self.assertEqual(day1["km"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
