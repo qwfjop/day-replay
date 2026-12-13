@@ -911,3 +911,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `app.py` `MODE_COLORS`를 각 새 아이콘에서 추출한 실제 색상으로 업데이트: `Walking=#5aae6f`, `Running=#a3e34e`, `Cycling=#4dcee3`, `Car=#ed4e4c`, `Bus=#35d13e`, `Subway=#00b2ff`, `Train=#ffc346`.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline`·`page_commute` 예외 0건.
+
+- `REQ-2026-12-13-147` (2026-12-13 KST):
+  - 요청: 타임라인에서 새로 그린 아이콘들이 보이지 않고 기존 이모지/구 아이콘이 나오는 문제 수정.
+  - 원인 및 반영:
+    - `app.py` `MODE_ICON_FILES` 키가 소문자(`"walk"`, `"bike"` 등)로 되어 있어 대문자 `leg.mode`(`"Walking"`, `"Cycling"`, `"Subway"` 등)와 매칭되지 않아 이모지로 fallback되던 버그 수정(대문자 7개 + 소문자 별칭 모두 매핑).
+    - `resources.py` 핫 리로드 가드에 새 아이콘 키(`icon_run.png`, `icon_car.png`, `icon_train.png`)를 추가하고, `icon_data_uri()`가 SHA-1 지문 기반으로 캐시되도록 변경해 구 아이콘 캐시가 남지 않도록 수정.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `MODE_COLORS` 7개 모드 전부 `mode_icon_url(mode)`가 64×64 RGBA PNG data URI 반환 확인, `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건.

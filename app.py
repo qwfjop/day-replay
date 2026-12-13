@@ -37,7 +37,7 @@ from importlib import reload
 import resources
 
 # Streamlit Cloud can rerun app.py while keeping imported modules in memory.
-if not {"neutrino.json", "olms.js", "sample_gps_v2.zip"}.issubset(resources.RESOURCES):
+if not {"neutrino.json", "olms.js", "sample_gps_v2.zip", "icon_run.png", "icon_car.png", "icon_train.png"}.issubset(resources.RESOURCES):
     reload(resources)
 RESOURCES = resources.RESOURCES
 
@@ -1567,6 +1567,13 @@ SAMPLES = {
 }
 
 MODE_ICON_FILES = {
+    "Walking": "icon_walk.png",
+    "Running": "icon_run.png",
+    "Cycling": "icon_bike.png",
+    "Bus": "icon_bus.png",
+    "Car": "icon_car.png",
+    "Subway": "icon_subway.png",
+    "Train": "icon_train.png",
     "walk": "icon_walk.png",
     "run": "icon_run.png",
     "bike": "icon_bike.png",
@@ -1577,9 +1584,15 @@ MODE_ICON_FILES = {
 }
 
 
-@st.cache_data(show_spinner=False)
+@lru_cache(maxsize=32)
+def _icon_data_uri_cached(name, fingerprint):
+    return "data:image/png;base64," + b64encode(lzma.decompress(b64decode(RESOURCES[name]))).decode("ascii")
+
+
 def icon_data_uri(name):
-    return "data:image/png;base64," + b64encode(asset(name)).decode("ascii")
+    encoded = RESOURCES[name]
+    fp = hashlib.sha1(encoded.encode("ascii") if isinstance(encoded, str) else encoded).hexdigest()[:12]
+    return _icon_data_uri_cached(name, fp)
 
 
 def mode_icon_url(mode):
