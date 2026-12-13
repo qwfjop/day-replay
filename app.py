@@ -1484,8 +1484,15 @@ def route_map_component():
     return st.components.v2.component(
         f"day_replay_map_{_route_map_version()}",
         html=asset("index.html").decode("utf-8"),
-        css=asset("ol.css").decode("utf-8") + asset("style.css").decode("utf-8"),
-        js=asset("ol.js").decode("utf-8") + "\n" + asset("app.js").decode("utf-8"),
+        css=asset("ol.css").decode("utf-8") + asset("style.css").decode("utf-8") + "\n.replay-base { filter: none; }",
+        js=asset("ol.js").decode("utf-8") + "\n" + asset("app.js").decode("utf-8").replace(
+            "new ol.source.OSM()",
+            """new ol.source.XYZ({
+              url: 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+              maxZoom: 20,
+              attributions: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
+            })""",
+        ),
     )
 
 
@@ -2682,53 +2689,30 @@ def render_motion(stats):
         )
 
 
-def group_place_visits(visits, route_days, radius):
+def group_place_visits(visits):
     sessions = defaultdict(list)
-    for day, records in sorted(visits.items()):
-        points = sorted(
-            (point for segment in route_days.get(day, ()) for point in segment
-             if point.kind == "path" and point.timestamp is not None),
-            key=lambda point: point.timestamp,
-        )
-        times = [point.timestamp for point in points]
-        by_place = defaultdict(list)
-        for stop, group in sorted(records, key=lambda record: record[0].start):
-            by_place[group].append(stop)
-        for group, stops in by_place.items():
-            anchors = {stop.coordinate for stop in stops}
-            previous = None
-            for stop in stops:
-                merge = False
-                if previous is not None:
-                    gap = (stop.start - previous.end).total_seconds()
-                    start = bisect_right(times, previous.end)
-                    end = bisect_left(times, stop.start)
-                    between = [previous.end, *times[start:end], stop.start]
-                    continuous = all((b - a).total_seconds() <= MAX_GAP
-                                     for a, b in zip(between, between[1:]))
-                    other_stop = any(
-                        key != group and previous.end <= other.start < stop.start
-                        for other, key in records
-                    )
-                    outside = 0
-                    for point in points[start:end]:
-                        if all(haversine_meters(point.coordinate, xy) > max(100, radius) for xy in anchors):
-                            outside += 1
-                            if outside == 2:
-                                break
-                        else:
-                            outside = 0
-                    merge = 0 <= gap <= 1800 and continuous and not other_stop and outside < 2
-                if merge:
-                    sessions[group][-1].append(stop)
-                else:
-                    sessions[group].append([stop])
-                previous = stop
+    records = sorted(
+        (record for daily in visits.values() for record in daily),
+        key=lambda record: record[0].start,
+    )
+    previous_cluster = None
+    for stop, group in records:
+        if not isinstance(group, int):
+            sessions[group].append([stop])
+            continue
+        if group != previous_cluster:
+            sessions[group].append([])
+        sessions[group][-1].append(stop)
+        previous_cluster = group
     return sessions
 
 
+def visit_days(sessions):
+    return len({stop.start.date() for session in sessions for stop in session})
+
+
 def visit_counts(sessions):
-    days = len({session[0].start.date() for session in sessions})
+    days = visit_days(sessions)
     stops = sum(len(session) for session in sessions)
     return f"방문 {days}일 · {len(sessions)}회 · 체류 지점 {stops}개"
 
@@ -2736,14 +2720,14 @@ def visit_counts(sessions):
 def show_history(sessions, name):
     st.subheader(f"{name} 방문 내역")
     st.caption(visit_counts(sessions))
-    st.caption("시각은 GPS 기록 기준이에요. 방문 시간에는 같은 장소 안에서 이동한 시간도 포함돼요.")
+    st.caption("다른 군집에 들렀다가 돌아오면 새 방문으로 세요. 화면의 방문 시간은 기록된 체류 시간을 합한 값이에요.")
     for session in reversed(sessions):
         start, end = session[0].start, max(stop.end for stop in session)
-        duration = duration_text((end - start).total_seconds() / 60)
-        with st.expander(f"{start:%Y.%m.%d} · {start:%H:%M}–{end:%H:%M} · {duration} · 체류 {len(session)}개"):
+        duration = duration_text(sum(stop.duration_seconds for stop in session) / 60)
+        with st.expander(f"{start:%Y.%m.%d} · {start:%H:%M}–{end.strftime('%H:%M' if start.date() == end.date() else '%m.%d %H:%M')} · 체류 {duration} · 체류 {len(session)}개"):
             st.dataframe(pd.DataFrame([
-                {"체류 시작": stop.start.strftime("%H:%M"),
-                 "체류 끝": stop.end.strftime("%H:%M"),
+                {"체류 시작": stop.start.strftime("%m.%d %H:%M"),
+                 "체류 끝": stop.end.strftime("%m.%d %H:%M"),
                  "머문 시간": duration_text(stop.duration_seconds / 60)}
                 for stop in session
             ]), hide_index=True, width="stretch")
@@ -3242,7 +3226,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
 
         st.subheader("묶인 장소별 방문 기록")
         st.caption("목록이나 지도에서 색이 있는 점 또는 구역을 누르면 방문 날짜와 시간이 나와요.")
-        sessions = group_place_visits(visits, route_days, radius)
+        sessions = group_place_visits(visits)
         if not clusters:
             st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
         else:
@@ -3318,7 +3302,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
         summary_rows.append({
             **row,
             "방문 횟수": len(history),
-            "방문 일수": len({period[0].start.date() for period in history}),
+            "방문 일수": visit_days(history),
             "체류 지점 수": sum(map(len, history)),
         })
     summary_rows.sort(key=lambda row: row["방문 횟수"], reverse=True)
