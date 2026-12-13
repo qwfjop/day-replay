@@ -959,3 +959,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: `시간 분석`에서 날짜×장소 거대 매트릭스 표와 `하루 평균 시간` 표 삭제.
   - 반영: `app.py` `show_budget()`에서 해당 캡션 및 표 2개 삭제, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건.
+
+- `REQ-2026-12-13-154` (2026-12-13 KST):
+  - 요청: `다른 경로를 탔다면?`에서 `대체 경로`를 `비교 경로`로 바꾸고 `기존 경로`·`비교 경로` 모두 숫자 순서(`경로 1`, `경로 2`, `경로 3`, …)로 정렬.
+  - 반영: `app.py` `compare_alternative()` 옵션 숫자순 정렬 및 `비교 경로` 라벨 적용, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건.

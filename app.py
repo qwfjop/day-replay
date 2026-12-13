@@ -248,16 +248,19 @@ def compare_alternative(frame, reliable):
     if len(reliable) < 2:
         st.caption("경로가 두 개 이상이고 각각 5번 이상 이동하면 예상 시간 차이를 계산해요.")
         return
-    options = reliable.sort_values("중앙값(분)", ascending=False)["경로"].tolist()
+    options = sorted(
+        reliable["경로"].tolist(),
+        key=lambda s: int(s.split()[-1]) if s.split()[-1].isdigit() else 999,
+    )
     st.subheader("다른 경로를 탔다면?")
     with st.container(border=True):
         a, b = st.columns(2)
         origin = a.segmented_control(
             "기존 경로", options, default=options[0], selection_mode="single", required=True
         ) or options[0]
-        other_options = [x for x in options if x != origin][::-1]
+        other_options = [x for x in options if x != origin]
         other = b.segmented_control(
-            "대체 경로", other_options, default=other_options[0], selection_mode="single", required=True
+            "비교 경로", other_options, default=other_options[0], selection_mode="single", required=True
         ) or other_options[0]
         data = frame.assign(
             주말=frame["날짜"].map(lambda d: d.weekday() >= 5),
