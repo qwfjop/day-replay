@@ -32,31 +32,33 @@ import pandas as pd
 import pydeck as pdk
 from scipy.spatial import ConvexHull
 import streamlit as st
-from importlib import reload
-import resources
-
-if not {"neutrino.json", "olms.js", "sample_gps_v2.zip", "icon_run.png", "icon_car.png", "icon_train.png"}.issubset(resources.RESOURCES):
-    reload(resources)
-RESOURCES = resources.RESOURCES
-
-
 from sklearn.cluster import DBSCAN, HDBSCAN
 from collections import Counter, defaultdict
-from base64 import b64decode, b64encode, b64encode
+from base64 import b64decode, b64encode
 from functools import lru_cache
-import lzma
 import numpy as np
 from sklearn.cluster import AgglomerativeClustering
+
+BASE_DIR = Path(__file__).resolve().parent
+ASSET_DIRS = (
+    BASE_DIR / "assets",
+    BASE_DIR / "models",
+    BASE_DIR / "replay_map",
+    BASE_DIR / "sample_data",
+)
 
 
 @st.cache_resource(show_spinner=False)
 def asset(name):
-    encoded = RESOURCES[name]
-    return lzma.decompress(b64decode(encoded))
+    for folder in ASSET_DIRS:
+        path = folder / name
+        if path.is_file():
+            return path.read_bytes()
+    raise FileNotFoundError(f"Asset not found: {name}")
 
 
-@st.cache_resource(show_spinner=False)
 # 1분 단위로 속도랑 가속도 뽑아서 XGBoost로 이동수단 예측
+@st.cache_resource(show_spinner=False)
 def load_model():
     try:
         import xgboost as xgb
