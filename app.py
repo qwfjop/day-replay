@@ -593,9 +593,8 @@ def show_trips(trips):
                 st.session_state[selection_key] = "전체"
                 st.rerun()
         minutes = frame["소요 시간(분)"]
-        st.caption(
-            f"선택한 구간({len(frame)}회)에서 총 {minutes.sum()/60:.1f}시간을 보냈어요."
-        )
+        scope_label = f"{origin} → {target} 전체 이동" if selected == "전체" else selected
+        st.caption(f"{scope_label}({len(frame)}회)에서 총 {minutes.sum()/60:.1f}시간을 보냈어요.")
         representative = int((minutes-minutes.median()).abs().idxmin())
 
     with right_col:

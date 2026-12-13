@@ -868,3 +868,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `app.py`에서 `station_hints()`와 `가까이 지난 역` 열/캡션 제거, `resources.py`에서 번들 `stations.json` 제거, `test_finn.py`에서 `station_hints` 검증 제거.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 `stations.json` 미포함·`30일 환산`/`1년 환산` 지표 확인.
+
+- `REQ-2026-12-13-142` (2026-12-13 KST):
+  - 요청: 특정 경로가 선택되지 않았을 때 `선택한 구간(52회)에서 총 50.8시간을 보냈어요.` 문구가 어색하므로 자연스럽게 수정.
+  - 반영: `app.py` `show_trips()`에서 전체 보기일 때는 `{출발지} → {도착지} 전체 이동({n}회)에서 총 {h}시간을 보냈어요.`, 특정 경로 선택 시에는 `{경로명}({n}회)에서 총 {h}시간을 보냈어요.`로 표시, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건.
