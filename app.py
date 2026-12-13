@@ -1887,7 +1887,7 @@ def render_analysis_controls(show_day_picker=True, *, stacked=False):
 
 
 def is_tech_mode():
-    return bool(st.session_state.get("tech_mode", False))
+    return False
 
 
 def page_home():
@@ -3349,12 +3349,16 @@ def page_credits():
         - **과거 날씨 비교**: [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) (CC BY 4.0)
         - **이동수단 예측 모델 학습 데이터**: [Microsoft GeoLife GPS Trajectories](https://www.microsoft.com/en-us/download/details.aspx?id=52367)
 
-        ### DBSCAN 지도 표기 안내
-        - **색상**: 서로 다른 Cluster 구분
-        - **● Core (채운 원)**: 반경(`eps`) 안에 최소 점 수(`min_samples`) 이상이 모인 중심점
-        - **○ Border (테두리 원)**: `Core`의 반경 안에 속하지만 단독으로 `Core` 조건을 만족하지 않는 경계점
-        - **◌ Noise (점선 원)**: 어느 Cluster에도 속하지 않는 이상치 또는 단발성 체류 지점
-        - **색 테두리 (Convex Hull)**: 같은 Cluster에 속한 점들을 감싼 영역
+        ### 분석 알고리즘 및 기술 용어 안내
+        - **DBSCAN**: 반경(`eps`) 안에 최소 점 수(`min_samples`) 이상이 모인 지점을 하나의 **Cluster**로 묶는 밀도 기반 군집 알고리즘
+          - **● Core (채운 원)**: 반경 안에 최소 점 수 이상이 모인 중심점
+          - **○ Border (테두리 원)**: `Core`의 반경 안에 속하지만 단독으로 `Core` 조건을 만족하지 않는 경계점
+          - **◌ Noise (점선 원)**: 어느 Cluster에도 속하지 않는 이상치 또는 단발성 체류 지점
+          - **색 테두리 (Convex Hull)**: 같은 Cluster에 속한 점들을 감싼 볼록 다각형 영역
+        - **RMS (Root Mean Square)**: 경로 간 유사도 및 월별 생활 반경 계산에 사용하는 제곱평균제곱근 거리
+        - **P90 (90th percentile)**: 과거 이동 시간 분포에서 상위 90% 기준 소요 시간(여유 출발 시각 계산에 활용)
+        - **XGBoost**: Microsoft GeoLife 데이터로 학습해 1분 단위 속도·가속도·정지 비율 등으로 이동수단을 예측하는 분류 모델
+        - **Reverse Geocoding**: GPS 좌표(위도·경도)를 건물명 또는 도로명 주소로 변환하는 과정(카카오맵 로컬 API 사용)
 
         ### 개인정보 처리 안내
         - 업로드한 GPX·Google 타임라인 JSON 파일은 현재 브라우저 세션의 임시 메모리에서만 처리되며 디스크나 서버 로그에 저장되지 않습니다.
@@ -3396,22 +3400,7 @@ def main():
         st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=2000,cluster_min_points=15,stop_min_minutes=10)
         st.session_state.pop("home_source",None)
         st.switch_page(commute_page)
-    if st.session_state["active_source"] == "sample":
-        enabled = st.sidebar.toggle("샘플 장소명 자동 조회", value=st.session_state.get("sample_lookup", True),
-            key="sample_lookup_toggle", help="끄면 카카오맵에 새 장소 조회를 보내지 않아요.")
-        st.session_state["sample_lookup"] = enabled
-        if not enabled:
-            cancel_lookup()
-    sidebar_tech = st.sidebar.toggle(
-        "전문 용어 보기",
-        value=is_tech_mode(),
-        key="sidebar_tech_mode",
-        help="켜면 DBSCAN·Core/Border/Noise·RMS·Convex Hull 등 알고리즘과 통계 용어를 그대로 표시합니다.",
-    )
-    if sidebar_tech != is_tech_mode():
-        st.session_state["tech_mode"] = sidebar_tech
-        st.rerun()
-    st.sidebar.caption(f"현재 기록 · {active_dataset_label()}")
+    st.session_state.setdefault("sample_lookup", True)
     uploaded = st.session_state["active_source"] == "upload"
     if uploaded and use_kakao():
         st.sidebar.checkbox(

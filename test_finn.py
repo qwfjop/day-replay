@@ -97,9 +97,8 @@ class SamplePickerTest(unittest.TestCase):
 
         ui = AppTest.from_file(app.__file__, default_timeout=25).run()
         self.assertEqual(ui.session_state["active_sample"], "finn")
-        ui.toggle(key="sample_lookup_toggle").set_value(False).run()
+        self.assertTrue(ui.session_state["sample_lookup"])
         self.assertFalse(ui.exception)
-        self.assertFalse(ui.session_state["sample_lookup"])
         self.assertEqual(len(app.split_route(ui.session_state["active_segments"])), 91)
         ui.radio(key="home_source").set_value("upload").run()
         ui.button[0].click().run()
