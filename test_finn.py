@@ -3,6 +3,7 @@
 import unittest
 from collections import defaultdict
 from datetime import date, timedelta
+from dataclasses import replace
 
 import pandas as pd
 
@@ -28,6 +29,19 @@ class FinnTest(unittest.TestCase):
         self.assertEqual(
             sum(any(p.coordinate[0] < 37 for s in day for p in s) for day in self.days.values()), 4
         )
+
+    def test_sample_itinerary_modes(self):
+        by_day = {}
+        for day, segments in self.days.items():
+            sample = [[replace(point, sample=True) for point in segment] for segment in segments]
+            by_day[day] = [leg for legs in app.planned_sample_legs(sample).values() for leg in legs]
+        commute = by_day[date(2026, 9, 1)]
+        self.assertTrue({"Subway", "Bus"}.issubset({leg.mode for leg in commute}))
+        trains = [leg for legs in by_day.values() for leg in legs if leg.mode == "Train"]
+        self.assertEqual(len(trains), 6)
+        self.assertTrue(all(min(leg.coords[0][0], leg.coords[-1][0]) < 37 <
+                            max(leg.coords[0][0], leg.coords[-1][0]) for leg in trains))
+        self.assertEqual(app.planned_sample_legs(self.days[date(2026, 9, 1)]), {})
 
     def test_balanced_visits(self):
         for minimum in [2, 4]:

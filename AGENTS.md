@@ -886,3 +886,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `app.py` `page_map_timeline()`의 하단 2열을 `st.columns([1, 2], gap="medium")`으로 변경.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건 및 `style.css` 새 grid 규칙 확인.
+
+### 샘플 이동수단과 XGBoost 예측 비교
+- 현재 내장 91일 샘플 하나를 사용한다. 도구의 원래 이동 계획을 재생성하고, 동일한 일별 포인트 순서로 현재 GPX의 시각과 맞춰 샘플 이동수단 자료를 추가했다. 샘플 설정과 GPS만 사용한 AI 예측을 타임라인에서 전환할 수 있다.
+- 원본 샘플은 3개 이상의 연속 위치 변화량을 갖는 1분 창이 없었다. 보간 후 2호선에서는 기차 2,399창과 지하철 3창, 서울 버스에서는 자전거 1,089창과 기차 680창을 확인했다. 3분 미만 구간을 앞 구간에 붙이는 기존 후처리가 짧은 지하철·버스 예측을 추가로 가렸다.
+- 샘플 설정에서 지하철 208구간, 버스 104구간을 확인했다. 기차 6구간은 서울↔대전 왕복에만 있다. 보고서는 건드리지 않았다.
