@@ -1,7 +1,8 @@
 const maps = new WeakMap();
 
 function clock(second) {
-  return [Math.floor(second / 3600), Math.floor(second / 60) % 60]
+  const s = Math.max(0, Math.min(86400, Math.floor(second || 0)));
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60]
     .map(value => String(value).padStart(2, "0")).join(":");
 }
 
@@ -60,9 +61,11 @@ function mount(root, setTrigger) {
 
   const cursor = new ol.Feature(new ol.geom.Point(project([0, 0])));
   cursor.setStyle(pointStyle("#d94814", 8, "white", 3));
-  const slider = root.querySelector("input");
-  const output = root.querySelector("output");
+  const vtrack = root.querySelector(".replay-vtrack");
+  const thumb = root.querySelector(".replay-thumb");
+  const output = root.querySelector(".replay-clock");
   const bands = root.querySelector(".replay-bands");
+  const listEl = root.querySelector(".gtl-list");
   const status = root.querySelector(".replay-status");
   const hint = root.querySelector(".replay-hint");
   const legend = root.querySelector(".replay-legend");
@@ -70,6 +73,7 @@ function mount(root, setTrigger) {
   const stopColor = "#495057", pathColor = "#9aa5b1", selectedColor = "#067868";
   let data, mode, vertices = [], rectangleStart, dragged = false;
   let routes = [], stops = [], legs = [];
+  let currentSecond = 0, sliderDisabled = false, selectedId = null;
   const styles = {
     route: lineStyle(pathColor, 3),
     routeActive: lineStyle(selectedColor, 9),
@@ -117,9 +121,7 @@ function mount(root, setTrigger) {
   }
 
   function position(follow, matchingPoint = null) {
-    const second = Number(slider.value);
-    output.value = clock(second);
-    slider.setAttribute("aria-valuetext", clock(second));
+    const second = currentSecond;
     const visit = data?.visits.find(item => item[0] <= second && second <= item[1]);
     const point = nearest(data?.timed ?? [], second);
     const coordinates = matchingPoint ?? visit?.slice(2) ?? (point && Math.abs(second - point[0]) <= 120 ? point.slice(1) : null);
@@ -141,7 +143,141 @@ function mount(root, setTrigger) {
     }
   }
 
+  function setSecond(sec, follow, matchingPoint = null) {
+    const clamped = Math.max(0, Math.min(86400, Math.round(sec || 0)));
+    currentSecond = clamped;
+    thumb.style.top = `${(clamped / 86400) * 100}%`;
+    output.value = clock(clamped);
+    vtrack.setAttribute("aria-valuenow", String(clamped));
+    vtrack.setAttribute("aria-valuetext", clock(clamped));
+    position(follow, matchingPoint);
+  }
+
+  function secondFromClientY(clientY) {
+    const rect = vtrack.getBoundingClientRect();
+    if (!rect.height) return currentSecond;
+    const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    return Math.round(ratio * 86400);
+  }
+
+  vtrack.addEventListener("pointerdown", event => {
+    if (sliderDisabled || event.button !== 0) return;
+    vtrack.focus();
+    vtrack.setPointerCapture(event.pointerId);
+    setSecond(secondFromClientY(event.clientY), true);
+  });
+  vtrack.addEventListener("pointermove", event => {
+    if (sliderDisabled || !vtrack.hasPointerCapture(event.pointerId)) return;
+    setSecond(secondFromClientY(event.clientY), true);
+  });
+  vtrack.addEventListener("pointerup", event => {
+    if (vtrack.hasPointerCapture(event.pointerId)) vtrack.releasePointerCapture(event.pointerId);
+  });
+  vtrack.addEventListener("pointercancel", event => {
+    if (vtrack.hasPointerCapture(event.pointerId)) vtrack.releasePointerCapture(event.pointerId);
+  });
+  vtrack.addEventListener("keydown", event => {
+    if (sliderDisabled) return;
+    let next = null;
+    if (event.key === "ArrowUp") next = currentSecond - 60;
+    else if (event.key === "ArrowDown") next = currentSecond + 60;
+    else if (event.key === "PageUp") next = currentSecond - 1800;
+    else if (event.key === "PageDown") next = currentSecond + 1800;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = 86400;
+    if (next === null) return;
+    event.preventDefault();
+    setSecond(next, true);
+  });
+
+  function syncSelectedButtons() {
+    for (const btn of listEl.querySelectorAll(".gtl-item")) {
+      btn.classList.toggle("is-selected", btn.dataset.id === selectedId);
+    }
+  }
+
+  function focusForItem(item) {
+    if (!data || !item) return null;
+    if (item.kind === "stop" && item.index < data.stops.length) {
+      return {kind: "stop", index: item.index, coords: [data.stops[item.index]]};
+    }
+    if (item.kind === "leg" && item.index < data.legs.length) {
+      return {kind: "leg", index: item.index, coords: data.legs[item.index].coords};
+    }
+    if (item.kind === "track" && item.index < data.routes.length) {
+      return {kind: "track", index: item.index, coords: data.routes[item.index].coords};
+    }
+    return null;
+  }
+
+  function renderTimeline(items) {
+    listEl.replaceChildren();
+    if (!Array.isArray(items) || !items.length) {
+      const empty = document.createElement("div");
+      empty.className = "gtl-empty";
+      empty.textContent = "이 날짜에 표시할 기록이 없습니다.";
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "listitem");
+      btn.dataset.id = item.id;
+      btn.className = "gtl-item " + (item.kind === "stop" ? "is-stop" : "is-move")
+        + (selectedId === item.id ? " is-selected" : "");
+
+      const rail = document.createElement("div");
+      rail.className = "gtl-rail";
+      const badge = document.createElement("span");
+      badge.className = "gtl-badge";
+      badge.textContent = item.icon || "•";
+      rail.appendChild(badge);
+
+      const body = document.createElement("div");
+      body.className = "gtl-body";
+      const title = document.createElement("div");
+      title.className = "gtl-title";
+      title.textContent = item.title || "";
+      body.appendChild(title);
+      if (item.subtitle) {
+        const sub = document.createElement("div");
+        sub.className = "gtl-sub";
+        sub.textContent = item.subtitle;
+        body.appendChild(sub);
+      }
+
+      const time = document.createElement("div");
+      time.className = "gtl-time";
+      time.textContent = item.time || "";
+
+      btn.appendChild(rail);
+      btn.appendChild(body);
+      btn.appendChild(time);
+      btn.addEventListener("click", () => {
+        if (selectedId === item.id) {
+          selectedId = null;
+          syncSelectedButtons();
+          overview();
+          return;
+        }
+        selectedId = item.id;
+        syncSelectedButtons();
+        const focus = focusForItem(item);
+        if (focus) {
+          updateSelection(focus);
+          fit(focus.coords);
+        }
+        if (item.second !== null && item.second !== undefined) {
+          setSecond(item.second, false);
+        }
+      });
+      listEl.appendChild(btn);
+    }
+  }
+
   function drawDay() {
+    selectedId = null;
     markers.clear();
     routes = data.routes.map(({coords, endpoints}) => {
       const points = coords.map(project);
@@ -168,14 +304,15 @@ function mount(root, setTrigger) {
       const band = document.createElement("i");
       if (stay) band.className = "stay";
       if (color) band.style.background = color;
-      band.style.left = `${lo / 864}%`;
-      band.style.width = `${(hi - lo) / 864}%`;
+      band.style.top = `${lo / 864}%`;
+      band.style.height = `${Math.max(0.25, (hi - lo) / 864)}%`;
       bands.append(band);
     }
-    slider.disabled = !data.timed.length && !data.visits.length;
-    slider.value = data.first ?? 0;
+    sliderDisabled = !data.timed.length && !data.visits.length;
+    vtrack.classList.toggle("is-disabled", sliderDisabled);
+    vtrack.setAttribute("aria-disabled", String(sliderDisabled));
     fit(data.bounds);
-    position(false);
+    setSecond(data.first ?? 0, false);
   }
 
   function setMode(next) {
@@ -216,6 +353,8 @@ function mount(root, setTrigger) {
   }
 
   tool("overview").onclick = () => {
+    selectedId = null;
+    syncSelectedButtons();
     overview();
     matches.clear();
     setTrigger("overview", true);
@@ -234,7 +373,6 @@ function mount(root, setTrigger) {
     matches.clear();
     setTrigger("area", {vertices: []});
   };
-  slider.oninput = () => position(true);
   const toLatLon = coordinate => ol.proj.toLonLat(coordinate).reverse();
   map.on("click", event => {
     if (mode !== "polygon" || vertices.length >= 100) return;
@@ -268,13 +406,6 @@ function mount(root, setTrigger) {
 
   const resize = new ResizeObserver(() => map.updateSize());
   resize.observe(mapEl);
-  const onExternalTime = event => {
-    const detail = event?.detail;
-    if (!data || !detail || detail.dayKey !== data.dayKey) return;
-    slider.value = detail.second;
-    position(true);
-  };
-  window.addEventListener("day-replay:time", onExternalTime);
   return {
     update(next) {
       const old = data;
@@ -285,6 +416,7 @@ function mount(root, setTrigger) {
         drawShape();
       }
       if (!old || old.dayKey !== data.dayKey) drawDay();
+      renderTimeline(data.timelineItems ?? []);
       if (!old || old.focusKey !== data.focusKey || old.dayKey !== data.dayKey) {
         matches.clear();
         updateSelection(data.focus);
@@ -298,15 +430,13 @@ function mount(root, setTrigger) {
         }
         if (focus) {
           fit(focus.coords);
-          if (focus.second !== null) {
-            slider.value = focus.second;
-            position(false, focus.kind === "area" ? focus.coords[0] : null);
+          if (focus.second !== null && focus.second !== undefined) {
+            setSecond(focus.second, false, focus.kind === "area" ? focus.coords[0] : null);
           }
         }
       }
     },
     destroy() {
-      window.removeEventListener("day-replay:time", onExternalTime);
       resize.disconnect();
       map.dispose();
     },
