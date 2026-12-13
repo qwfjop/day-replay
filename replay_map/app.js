@@ -74,6 +74,76 @@ function mount(root, setTrigger) {
   let data, mode, vertices = [], rectangleStart, dragged = false;
   let routes = [], stops = [], legs = [];
   let currentSecond = 0, sliderDisabled = false, selectedId = null;
+  let camTarget = null, camRaf = null;
+
+  function stopCameraFollow() {
+    camTarget = null;
+    if (camRaf !== null) {
+      cancelAnimationFrame(camRaf);
+      camRaf = null;
+    }
+  }
+
+  function stepCameraFollow() {
+    camRaf = null;
+    if (!camTarget) return;
+    const curCenter = view.getCenter();
+    const curZoom = view.getZoom();
+    if (!curCenter || curZoom === undefined) {
+      camTarget = null;
+      return;
+    }
+    const dx = camTarget.center[0] - curCenter[0];
+    const dy = camTarget.center[1] - curCenter[1];
+    const dz = camTarget.zoom - curZoom;
+    if (Math.hypot(dx, dy) < 1 && Math.abs(dz) < 0.01) {
+      view.setCenter(camTarget.center);
+      view.setZoom(camTarget.zoom);
+      camTarget = null;
+      return;
+    }
+    view.setCenter([curCenter[0] + dx * 0.18, curCenter[1] + dy * 0.18]);
+    view.setZoom(curZoom + dz * 0.12);
+    camRaf = requestAnimationFrame(stepCameraFollow);
+  }
+
+  function followCameraTo(location, targetZoom) {
+    camTarget = {center: location, zoom: targetZoom};
+    if (camRaf === null) {
+      camRaf = requestAnimationFrame(stepCameraFollow);
+    }
+  }
+
+  function localSpeedKmh(point) {
+    const pts = data?.timed;
+    if (!point || !Array.isArray(pts) || pts.length < 2) return 5;
+    let idx = -1;
+    let low = 0, high = pts.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (pts[mid][0] < point[0]) low = mid + 1;
+      else high = mid;
+    }
+    idx = Math.min(pts.length - 1, low);
+    const a = pts[Math.max(0, idx - 1)];
+    const b = pts[Math.min(pts.length - 1, idx + 1)];
+    const dt = b[0] - a[0];
+    if (dt <= 0) return 5;
+    const cosLat = Math.cos(((a[1] + b[1]) * 0.5) * Math.PI / 180);
+    const dLatM = (b[1] - a[1]) * 111320;
+    const dLonM = (b[2] - a[2]) * 111320 * cosLat;
+    const distM = Math.hypot(dLatM, dLonM);
+    return (distM / dt) * 3.6;
+  }
+
+  function targetZoomFor(second, visit, move, point) {
+    if (visit) return 16.0;
+    const speedKmh = (move && typeof move[3] === "number" && move[3] > 0)
+      ? move[3]
+      : localSpeedKmh(point);
+    const z = 16.2 - 1.3 * Math.log2(Math.max(1, speedKmh / 4));
+    return Math.max(9.5, Math.min(16.2, z));
+  }
   const styles = {
     route: lineStyle(pathColor, 3),
     routeActive: lineStyle(selectedColor, 9),
@@ -89,6 +159,7 @@ function mount(root, setTrigger) {
   };
 
   const fit = coords => {
+    stopCameraFollow();
     if (!coords?.length) return;
     if (coords.every(point => point[0] === coords[0][0] && point[1] === coords[0][1])) {
       view.setCenter(project(coords[0]));
@@ -136,10 +207,8 @@ function mount(root, setTrigger) {
     const location = project(coordinates);
     cursor.getGeometry().setCoordinates(location);
     if (!cursorSource.hasFeature(cursor)) cursorSource.addFeature(cursor);
-    const pixel = map.getPixelFromCoordinate(location);
-    const size = map.getSize();
-    if (follow && pixel && size && pixel.some((value, index) => value < size[index] * .12 || value > size[index] * .88)) {
-      view.setCenter(location);
+    if (follow) {
+      followCameraTo(location, targetZoomFor(second, visit, move, point));
     }
   }
 
@@ -169,14 +238,9 @@ function mount(root, setTrigger) {
       btn.classList.toggle("is-active-time", match);
       if (match) activeBtn = btn;
     }
-    if (scroll && activeBtn) {
-      const thumbRect = thumb.getBoundingClientRect();
-      const listRect = listEl.getBoundingClientRect();
-      if (listRect.height > 0 && thumbRect.height > 0) {
-        const thumbCenterInList = (thumbRect.top + thumbRect.height / 2) - listRect.top;
-        const itemCenter = activeBtn.offsetTop + activeBtn.offsetHeight / 2;
-        listEl.scrollTop = Math.max(0, itemCenter - thumbCenterInList);
-      }
+    if (scroll && activeBtn && listEl.clientHeight > 0) {
+      const itemCenter = activeBtn.offsetTop + activeBtn.offsetHeight / 2;
+      listEl.scrollTop = Math.max(0, itemCenter - listEl.clientHeight / 2);
     }
   }
 
@@ -442,6 +506,9 @@ function mount(root, setTrigger) {
     drawShape();
   });
 
+  map.on("pointerdrag", stopCameraFollow);
+  mapEl.addEventListener("wheel", stopCameraFollow, {passive: true});
+
   const resize = new ResizeObserver(() => map.updateSize());
   resize.observe(mapEl);
   return {
@@ -481,6 +548,8 @@ function mount(root, setTrigger) {
       }
     },
     destroy() {
+      stopCameraFollow();
+      mapEl.removeEventListener("wheel", stopCameraFollow);
       resize.disconnect();
       map.dispose();
     },
