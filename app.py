@@ -249,34 +249,49 @@ def compare_alternative(frame, reliable):
         st.caption("경로가 두 개 이상이고 각각 5번 이상 이동하면 예상 시간 차이를 계산해요.")
         return
     options = reliable.sort_values("중앙값(분)", ascending=False)["경로"].tolist()
-    with st.expander("다른 경로를 탔다면?", expanded=True):
-        a, b = st.columns(2)
-        origin = a.selectbox("기존 경로", options)
-        other = b.selectbox("대체 경로", [x for x in options if x != origin][::-1])
-        data = frame.assign(주말=frame["날짜"].map(lambda d:d.weekday()>=5),
-                            시간대=frame["출발"].str[:2].astype(int)//4)
+    data = frame.assign(
+        주말=frame["날짜"].map(lambda d: d.weekday() >= 5),
+        시간대=frame["출발"].str[:2].astype(int) // 4,
+    )
+    col = "소요 시간(분)"
+    days = (max(frame["날짜"]) - min(frame["날짜"])).days + 1
+    rows = []
+    for i, origin in enumerate(options):
         first = data[data["경로"] == origin]
-        second = data[data["경로"] == other]
-        col = "소요 시간(분)"
-        for fields in [["주말","시간대"],["주말"],[]]:
-            if fields:
-                groups = second.groupby(fields)[col]
-                medians = groups.median()[groups.size()>=5]
-                sample = first.join(medians.rename("대체"), on=fields).dropna(subset=["대체"])
-            else:
-                sample = first.assign(대체=second[col].median())
-            if len(sample)>=5:
-                break
-        delta = sample[col]-sample["대체"]
-        days = (max(frame["날짜"])-min(frame["날짜"])).days+1
-        total = delta.sum()
-        direction = "절약" if total>=0 else "추가"
-        st.metric(f"{len(sample)}회 예상 {direction} 시간",duration_text(abs(total)))
-        basis = ["전체", "평일·주말별", "평일·주말과 4시간대별"][len(fields)]
-        st.caption(f"{min(frame['날짜'])} ~ {max(frame['날짜'])} · {basis} 대체 경로 중앙값 적용 · 기존 {len(first)}회 중 {len(sample)}회 비교")
-        st.write(f"한 번당 차이의 중간 50%는 {delta.quantile(.25):+.1f} ~ {delta.quantile(.75):+.1f}분이에요. 양수는 절약한 시간이에요.")
-        if days>=28:
-            st.caption(f"같은 이동 빈도와 시간 차이를 가정하면 30일에 {duration_text(abs(total)*30/days)}, 1년에 {duration_text(abs(total)*365/days)} {direction}하는 셈이에요.")
+        for other in options[i + 1 :]:
+            second = data[data["경로"] == other]
+            for fields in [["주말", "시간대"], ["주말"], []]:
+                if fields:
+                    groups = second.groupby(fields)[col]
+                    medians = groups.median()[groups.size() >= 5]
+                    sample = first.join(medians.rename("대체"), on=fields).dropna(subset=["대체"])
+                else:
+                    sample = first.assign(대체=second[col].median())
+                if len(sample) >= 5:
+                    break
+            delta = sample[col] - sample["대체"]
+            total = delta.sum()
+            direction = "절약" if total >= 0 else "추가"
+            basis = ["전체", "평일·주말별", "평일·주말과 4시간대별"][len(fields)]
+            row = {
+                "기존 경로": origin,
+                "대체 경로": other,
+                "비교 횟수": f"{len(sample)}회",
+                "총 예상 시간 차이": f"{duration_text(abs(total))} {direction}",
+                "1회당 차이 (중간 50%)": f"{delta.quantile(.25):+.1f} ~ {delta.quantile(.75):+.1f}분",
+            }
+            if days >= 28:
+                row["30일 환산"] = f"{duration_text(abs(total) * 30 / days)} {direction}"
+                row["1년 환산"] = f"{duration_text(abs(total) * 365 / days)} {direction}"
+            row["비교 기준"] = basis
+            rows.append(row)
+    if not rows:
+        return
+    st.subheader("다른 경로를 탔다면?")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption(
+        f"{min(frame['날짜'])} ~ {max(frame['날짜'])} 기준 · 양수(+)는 대체 경로로 바꿨을 때 절약되는 시간이에요."
+    )
 
 
 def departure_plan(frame, minutes):
@@ -562,7 +577,6 @@ def show_trips(trips):
                 f"5회 이상 이동한 경로 중 중앙값이 가장 짧은 건 {fastest['경로']}({fastest['중앙값(분)']:.1f}분), "
                 f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
             )
-        compare_alternative(frame,reliable)
         selected = st.selectbox("비교할 경로", ["전체", *stats["경로"]], key=selection_key)
         if selected != "전체":
             frame = frame[frame["경로"] == selected].reset_index(drop=True)
@@ -574,8 +588,6 @@ def show_trips(trips):
         a.metric("이동 횟수", f"{len(frame)}회")
         b.metric("중앙값", f"{minutes.median():.1f}분")
         c.metric("최단 ~ 최장", f"{minutes.min():.1f} ~ {minutes.max():.1f}분")
-        departure_plan(frame,minutes)
-        weather_panel(frame, pair_frame)
         representative = int((minutes-minutes.median()).abs().idxmin())
 
     with right_col:
@@ -646,6 +658,9 @@ def show_trips(trips):
             "표의 행이나 지도의 선을 누르면 해당 경로만 골라 볼 수 있어요. 초록(S)은 출발, 빨강(E)은 도착이에요."
         )
 
+    compare_alternative(pair_frame, reliable)
+    departure_plan(frame, minutes)
+    weather_panel(frame, pair_frame)
     st.bar_chart(frame["출발"].str[:2].value_counts().sort_index(), x_label="출발 시각", y_label="횟수")
     st.dataframe(frame.drop(columns=["path", "출발지", "도착지"]).round(1), hide_index=True)
 

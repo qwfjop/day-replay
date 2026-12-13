@@ -844,3 +844,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: 경로 클러스터링이 자동으로 깔끔하게 동작하므로 `이동 경로 비교`의 `같은 경로로 묶을 거리 (m)` 슬라이더 제거.
   - 반영: `app.py` `show_trips()`에서 슬라이더를 제거하고 `threshold = 500` 고정, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 슬라이더 0개 확인.
+
+- `REQ-2026-12-13-139` (2026-12-13 KST):
+  - 요청: `이동 경로 비교`의 `다른 경로를 탔다면?`을 표 형태로 바꾸고, 지도 아래 영역(`다른 경로를 탔다면?`, 추천 출발 시각, 날씨 비교 등)은 full-width로 넓게 배치.
+  - 반영:
+    - `app.py` `compare_alternative()`를 2개 selectbox + 단일 metric 방식에서 5회 이상 이동한 모든 경로 조합(느린 경로 → 빠른 경로)을 한눈에 비교하는 full-width `st.dataframe` 표(`기존 경로`, `대체 경로`, `비교 횟수`, `총 예상 시간 차이`, `1회당 차이 (중간 50%)`, `30일 환산`, `1년 환산`, `비교 기준`)로 개편.
+    - `show_trips()`에서 상단 2열에는 경로 요약 표·요약 지표(좌)와 지도(우)만 남기고, `compare_alternative`, `departure_plan`, `weather_panel`을 2열 바깥 full-width 영역으로 이동.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 비교 표 3행 렌더링 확인.
