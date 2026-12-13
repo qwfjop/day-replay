@@ -290,9 +290,6 @@ def compare_alternative(frame, reliable):
             m3.metric("1년 환산", f"{duration_text(abs(total) * 365 / days)} {direction}")
         else:
             st.metric(f"1회당 평균 {direction} 시간", f"{per_trip:.1f}분")
-        st.write(
-            f"한 번당 차이의 중간 50%는 {delta.quantile(.25):+.1f} ~ {delta.quantile(.75):+.1f}분이에요. 양수는 절약한 시간이에요."
-        )
         st.caption(
             f"{min(frame['날짜'])} ~ {max(frame['날짜'])} · 기존 {len(first)}회 중 {len(sample)}회 비교"
         )

@@ -972,3 +972,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `departure_plan()`에 `st.subheader("도착 목표")`와 카드 컨테이너를 적용하고, `sklearn.linear_model.Ridge(alpha=1.0)`에 `sin/cos(시간)`, 출퇴근 혼잡 시간대, 주말 여부 특성을 학습해 목표 시각별 예상 소요 시간과 잔차 분위수 여유분을 반영한 추천 출발 시각 계산.
     - `page_credits()`에 `Ridge 회귀 (scikit-learn)` 설명 추가, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 새 지표(`1회당 평균 절약 시간`, `추천 출발 시각`, `예상 소요 시간`) 확인.
+
+- `REQ-2026-12-13-156` (2026-12-13 KST):
+  - 요청: `다른 경로를 탔다면?`에서 불필요한 `한 번당 차이의 중간 50%는 ...분이에요. 양수는 절약한 시간이에요.` 문장 삭제.
+  - 반영: `app.py` `compare_alternative()`에서 해당 문장 제거, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).
