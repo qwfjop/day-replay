@@ -941,3 +941,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: 홈 화면의 `통학 경로 비교와 생활 패턴을 바로 체험해 보세요.` 문구 제거.
   - 반영: `app.py` `page_home()` 캡션에서 해당 문구 삭제, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).
+
+- `REQ-2026-12-13-151` (2026-12-13 KST):
+  - 요청: `요일과 시간대별 생활 패턴`을 `생활 패턴 비교`로 개편해 동네별 DBSCAN 클러스터 중 사용자가 원하는 개수만큼 의미 있는 장소(예: 집, 학교 등)를 자유롭게 선택하고, 나머지는 `기타`로 묶어 각 시간대별 평균 생활 패턴을 한눈에 볼 수 있게 개선.
+  - 반영:
+    - `app.py` `weekly_heatmap()`을 `생활 패턴 비교`로 개편: `st.multiselect`로 동네별 DBSCAN 클러스터 중 임의 개수(0~N개) 선택, 나머지는 `기타`·이동은 `이동`으로 분류.
+    - 요일×시간대 대표 장소/활동 히트맵(색상=대표 구분, 투명도=비중, 툴팁=전체 구성) + `전체 / 평일 / 주말` 전환 가능한 0~23시 평균 비율 누적 막대 그래프 추가.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건(기본 선택·1개·0개 선택 모두 정상 동작 확인).

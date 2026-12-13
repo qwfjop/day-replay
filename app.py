@@ -309,32 +309,156 @@ def departure_plan(frame, minutes):
     st.bar_chart(frame["도착"].str[:2].value_counts().sort_index(),x_label="실제 도착 시각",y_label="횟수")
 
 
-def weekly_heatmap(intervals, days, names):
+def weekly_heatmap(intervals, days, names, rows=None):
     if not intervals:
         return
-    st.subheader("요일과 시간대별 생활 패턴")
-    choices = {"이동":None,"기록 부족":"gap",**{v:k for k,v in names.items()}}
-    selected = choices[st.selectbox("살펴볼 시간", list(choices))]
+    st.subheader("생활 패턴 비교")
+
+    cluster_options = []
+    if rows:
+        cluster_rows = [r for r in rows if isinstance(r.get("_key"), int)]
+        cluster_rows.sort(key=lambda r: (-r["총 체류 시간 (분)"], -r["방문 횟수"], r["장소명"]))
+        for r in cluster_rows:
+            if r["장소명"] not in cluster_options:
+                cluster_options.append(r["장소명"])
+    if not cluster_options:
+        dur = Counter()
+        for start, finish, key in intervals:
+            if key is not None and key in names:
+                dur[names[key]] += (finish - start).total_seconds()
+        cluster_options = [name for name, _ in dur.most_common()]
+
+    default_places = cluster_options[: min(3, len(cluster_options))]
+    selected_places = st.multiselect(
+        "비교할 주요 장소 선택",
+        options=cluster_options,
+        default=default_places,
+        key=f"pattern-places-{dataset_key()}",
+        help="원하는 개수만큼 주요 장소를 고르면, 나머지는 '기타'로 묶어 시간대별 생활 패턴을 보여줘요.",
+    )
+    selected_set = set(selected_places)
+    categories = [*selected_places, "이동", "기타"]
+
+    place_palette = ["#2563eb", "#ea580c", "#16a34a", "#9333ea", "#db2777", "#ca8a04"]
+    color_map = {
+        place: place_palette[i % len(place_palette)]
+        for i, place in enumerate(selected_places)
+    }
+    color_map["이동"] = "#0ea5e9"
+    color_map["기타"] = "#cbd5e1"
+    color_scale = alt.Scale(domain=categories, range=[color_map[c] for c in categories])
+
     totals = Counter()
     counts = Counter(d.weekday() for d in days if d is not None)
     for start, finish, key in intervals:
-        if selected != "gap" and key != selected:
-            continue
-        while start<finish:
-            end = min(finish,start.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1))
-            totals[start.weekday(),start.hour]+=(end-start).total_seconds()/60
-            start=end
-    rows=[]
-    for weekday,n in sorted(counts.items()):
+        if key is None:
+            cat = "이동"
+        elif key in names and names[key] in selected_set:
+            cat = names[key]
+        else:
+            cat = "기타"
+        cur = start
+        while cur < finish:
+            end = min(finish, cur.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
+            totals[(cur.weekday(), cur.hour, cat)] += (end - cur).total_seconds() / 60.0
+            cur = end
+
+    # Per (weekday, hour) averages across all categories
+    grid_rows = []
+    hourly_by_weekday = {}
+    for weekday, n in sorted(counts.items()):
         for hour in range(24):
-            value=totals[weekday,hour]/n
-            rows.append({"요일":"월화수목금토일"[weekday],"시각":hour,"평균 분":round(60-value if selected=="gap" else value,1),"기록일":n})
-    chart=alt.Chart(pd.DataFrame(rows)).mark_rect(cornerRadius=2).encode(
-        x=alt.X("시각:O",axis=alt.Axis(labelAngle=0)),y=alt.Y("요일:N",sort=list("월화수목금토일")),
-        color=alt.Color("평균 분:Q",scale=alt.Scale(domain=[0,60],scheme="tealblues")),
-        tooltip=["요일","시각","평균 분","기록일"])
-    st.altair_chart(chart.properties(height=190),width="stretch")
-    st.caption("선택 기간의 요일별 기록일 수로 나눈 평균이에요. 한 시간에 최대 60분까지 표시해요.")
+            avgs = {c: totals[(weekday, hour, c)] / n for c in categories}
+            recorded = sum(avgs.values())
+            if recorded < 60.0:
+                avgs["기타"] += 60.0 - recorded
+            hourly_by_weekday[(weekday, hour)] = avgs
+            dominant = max(categories, key=lambda c: avgs[c])
+            detail = " · ".join(f"{c} {avgs[c]:.0f}분" for c in categories if avgs[c] >= 1.0)
+            grid_rows.append(
+                {
+                    "요일": "월화수목금토일"[weekday],
+                    "시각": hour,
+                    "대표 구분": dominant,
+                    "평균 분": round(avgs[dominant], 1),
+                    "비율": min(1.0, avgs[dominant] / 60.0),
+                    "시간 구성": detail or "기타 60분",
+                }
+            )
+
+    heatmap = (
+        alt.Chart(pd.DataFrame(grid_rows))
+        .mark_rect(cornerRadius=3)
+        .encode(
+            x=alt.X("시각:O", axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("요일:N", sort=list("월화수목금토일")),
+            color=alt.Color(
+                "대표 구분:N",
+                scale=color_scale,
+                legend=alt.Legend(orient="bottom", title=None),
+            ),
+            opacity=alt.Opacity(
+                "비율:Q", scale=alt.Scale(domain=[0, 1], range=[0.35, 1.0]), legend=None
+            ),
+            tooltip=["요일", "시각", "대표 구분", "평균 분", "시간 구성"],
+        )
+        .properties(height=210)
+    )
+    st.altair_chart(heatmap, width="stretch")
+
+    period = (
+        st.segmented_control(
+            "시간대별 평균 비율",
+            ["전체", "평일", "주말"],
+            default="전체",
+            selection_mode="single",
+            required=True,
+            key=f"pattern-period-{dataset_key()}",
+        )
+        or "전체"
+    )
+    target_days = (
+        list(range(5))
+        if period == "평일"
+        else list(range(5, 7))
+        if period == "주말"
+        else list(range(7))
+    )
+    valid_days = [w for w in target_days if counts[w] > 0]
+    if valid_days:
+        total_n = sum(counts[w] for w in valid_days)
+        bar_rows = []
+        for hour in range(24):
+            for idx, cat in enumerate(categories):
+                avg_min = sum(hourly_by_weekday[(w, hour)][cat] * counts[w] for w in valid_days) / total_n
+                bar_rows.append(
+                    {
+                        "시각": hour,
+                        "구분": cat,
+                        "순서": idx,
+                        "평균 분": round(avg_min, 1),
+                    }
+                )
+        bar_chart = (
+            alt.Chart(pd.DataFrame(bar_rows))
+            .mark_bar()
+            .encode(
+                x=alt.X("시각:O", axis=alt.Axis(labelAngle=0)),
+                y=alt.Y("평균 분:Q", scale=alt.Scale(domain=[0, 60])),
+                color=alt.Color(
+                    "구분:N",
+                    scale=color_scale,
+                    legend=alt.Legend(orient="bottom", title=None),
+                ),
+                order=alt.Order("순서:Q"),
+                tooltip=["시각", "구분", "평균 분"],
+            )
+            .properties(height=220)
+        )
+        st.altair_chart(bar_chart, width="stretch")
+    else:
+        st.info(f"선택한 기간에 {period} 기록이 없어요.")
+    st.caption("선택한 주요 장소 외의 머문 곳과 기록이 비어 있는 시간은 '기타'로 묶어 표시해요.")
 
 
 @st.cache_data(ttl=86400,show_spinner=False)
@@ -3101,7 +3225,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
         elif section == "반복 이동과 통학 경로":
             show_trips(trips)
         else:
-            weekly_heatmap(intervals,route_days,names)
+            weekly_heatmap(intervals,route_days,names,rows)
             show_budget(budgets)
             if st.toggle("날짜별 거리와 시간 비교"):
                 show_multiday(route_days,stop_min_minutes)
