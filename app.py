@@ -31,7 +31,13 @@ import pandas as pd
 import pydeck as pdk
 from scipy.spatial import ConvexHull
 import streamlit as st
-from resources import RESOURCES
+from importlib import reload
+import resources
+
+# Streamlit Cloud can rerun app.py while keeping imported modules in memory.
+if not {"neutrino.json", "olms.js"}.issubset(resources.RESOURCES):
+    reload(resources)
+RESOURCES = resources.RESOURCES
 
 
 
