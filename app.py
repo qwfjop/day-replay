@@ -1256,6 +1256,23 @@ def cancel_lookup():
 def activate_sample(sample):
     cancel_lookup()
     segments, errors = load_day(sample_uploads(sample))
+    # Fill short gaps in synthetic movement at 15-second intervals.
+    for segment in segments:
+        filled = []
+        for start, end in zip(segment, segment[1:]):
+            filled.append(start)
+            if start.timestamp is None or end.timestamp is None:
+                continue
+            seconds = (end.timestamp - start.timestamp).total_seconds()
+            if seconds <= 15 or seconds > MAX_GAP or haversine_meters(start.coordinate, end.coordinate) < 20:
+                continue
+            for elapsed in range(15, int(seconds), 15):
+                fraction = elapsed / seconds
+                coordinate = tuple(a + (b - a) * fraction for a, b in zip(start.coordinate, end.coordinate))
+                filled.append(TrackPoint(coordinate, start.timestamp + timedelta(seconds=elapsed)))
+        if segment:
+            filled.append(segment[-1])
+        segment[:] = filled
     st.session_state.update(active_source="sample", active_sample=sample,
                             active_segments=segments, active_errors=errors)
     st.session_state.pop("upload_signature", None)
