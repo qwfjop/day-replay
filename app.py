@@ -3151,7 +3151,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
         st.info("불러온 파일에 위치 기록이 없습니다.")
         return
 
-    saved_radius, saved_min_points, saved_method = _get_cluster_settings()
+    saved_radius, saved_min_points, _ = _get_cluster_settings()
     left_col, right_col = st.columns([1.0, 1.35], gap="medium")
     with left_col:
         with st.container(border=True):
@@ -3160,50 +3160,35 @@ def page_visited_places(section="방문 장소와 군집 분석"):
                 help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
             )
             st.session_state["stop_min_minutes"] = stop_min_minutes
-        with st.expander("장소 묶기", expanded=True):
-            method_options = ["DBSCAN", "HDBSCAN"]
-            method_labels = (
-                {"DBSCAN": "DBSCAN", "HDBSCAN": "HDBSCAN"}
-                if tech
-                else {"DBSCAN": "거리 기준 묶기", "HDBSCAN": "밀도 기준 묶기 (자동)"}
+        with st.container(border=True):
+            presets = {"건물별": (25, 3), "주변 장소별": (100, 15), "생활권별": (2000, 15)}
+            default_scale = next(
+                (name for name, settings in presets.items()
+                 if settings == (saved_radius, saved_min_points)),
+                "직접 설정",
             )
-            method = st.radio(
-                "군집 분석 방법" if tech else "가까운 장소 묶는 방식",
-                method_options,
-                index=method_options.index(saved_method) if saved_method in method_options else 0,
-                format_func=method_labels.__getitem__,
-                horizontal=True,
-                help=(
-                    "DBSCAN은 직접 정한 거리(eps)로, HDBSCAN은 주변 점의 밀도에 따라 군집을 묶어요."
-                    if tech
-                    else "거리 기준은 정한 반경 안을 한 장소로, 밀도 기준은 자주 모인 곳을 자동으로 묶어요."
-                ),
+            preset = st.segmented_control(
+                "분석 범위", [*presets, "직접 설정"], default=default_scale,
+                key="place_scale_buttons", width="stretch", required=True,
             )
-            presets = {"건물별":(25,3),"주변 장소별":(100,15),"생활권별":(2000,15),"직접 설정":(saved_radius,saved_min_points)}
-            preset = st.selectbox("분석 범위",list(presets),index=list(presets.values()).index((saved_radius,saved_min_points)),key="place_scale")
-            saved_radius, saved_min_points = presets[preset]
-            distance_col, points_col = st.columns(2)
-            with distance_col:
-                radius = st.slider(
+            if preset == "직접 설정":
+                if "custom_cluster_radius" not in st.session_state:
+                    st.session_state["custom_cluster_radius"] = saved_radius
+                    st.session_state["custom_cluster_points"] = saved_min_points
+                distance_col, points_col = st.columns(2)
+                radius = distance_col.slider(
                     "이웃 거리 (m)" if tech else "같은 장소로 묶을 거리 (m)",
-                    25, 5000, int(saved_radius), step=25,
-                    disabled=method == "HDBSCAN" or preset != "직접 설정",
-                    help=(
-                        "DBSCAN 반경(eps)입니다. 값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 군집으로 묶어요."
-                        if tech
-                        else "이 거리 안에 있는 지점들은 같은 장소로 묶어요. 넓힐수록 캠퍼스나 동네 단위로 묶입니다."
-                    ),
+                    25, 5000, step=25, value=st.session_state["custom_cluster_radius"], key="place_radius_slider",
                 )
-            with points_col:
-                min_label = (
-                    ("최소 점 수 (min_samples)" if method == "DBSCAN" else "최소 군집 크기 (min_cluster_size)")
-                    if tech
-                    else "최소 위치 개수"
+                min_points = points_col.slider(
+                    "최소 점 수 (min_samples)" if tech else "최소 위치 개수",
+                    2, 60, value=st.session_state["custom_cluster_points"], key="place_points_slider",
                 )
-                min_points = st.slider(
-                    min_label, 2, 60, int(saved_min_points), disabled=preset != "직접 설정",
-                    help="서로 다른 체류 좌표를 기준으로 세요." if tech else "한 번 머무를 때 최대 다섯 위치를 사용해요.",
-                )
+                st.session_state["custom_cluster_radius"] = radius
+                st.session_state["custom_cluster_points"] = min_points
+            else:
+                radius, min_points = presets[preset]
+            method = "DBSCAN"
             st.session_state["cluster_method"] = method
             st.session_state["cluster_radius_m"] = radius
             st.session_state["cluster_min_points"] = min_points
