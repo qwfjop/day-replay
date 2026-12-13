@@ -197,9 +197,9 @@ function mount(root, setTrigger) {
     const point = nearest(data?.timed ?? [], second);
     const coordinates = matchingPoint ?? visit?.slice(2) ?? (point && Math.abs(second - point[0]) <= 120 ? point.slice(1) : null);
     const move = data?.moves.find(item => item[0] <= second && second <= item[1]);
-    const where = matchingPoint ? "영역 안 첫 위치" : visit ? "체류 지점" : point ? `가장 가까운 위치 ${clock(point[0])}` : "";
+    const where = matchingPoint ? "영역 안 첫 위치" : visit ? "체류 지점" : "";
     status.textContent = !coordinates ? "이 시각에 표시할 위치가 없습니다."
-      : move ? `${move[2]} · 평균 ${move[3]} km/h · ${where}` : where;
+      : move ? (where ? `${move[2]} · 평균 ${move[3]} km/h · ${where}` : `${move[2]} · 평균 ${move[3]} km/h`) : where;
     if (!coordinates) {
       if (cursorSource.hasFeature(cursor)) cursorSource.removeFeature(cursor);
       return;
@@ -333,7 +333,14 @@ function mount(root, setTrigger) {
       rail.className = "gtl-rail";
       const badge = document.createElement("span");
       badge.className = "gtl-badge";
-      badge.textContent = item.icon || "•";
+      if (item.iconUrl) {
+        const img = document.createElement("img");
+        img.src = item.iconUrl;
+        img.alt = "";
+        badge.appendChild(img);
+      } else {
+        badge.textContent = item.icon || "•";
+      }
       rail.appendChild(badge);
 
       const body = document.createElement("div");
@@ -395,10 +402,16 @@ function mount(root, setTrigger) {
       return feature;
     });
     stops = data.stops.map(coord => addFeature(markers, new ol.geom.Point(project(coord)), styles.stop));
-    legend.replaceChildren(...data.legend.map(([label, color]) => {
+    legend.replaceChildren(...data.legend.map(([label, color, iconUrl]) => {
       const item = document.createElement("span");
       item.style.setProperty("--mode-color", color);
-      item.textContent = label;
+      if (iconUrl) {
+        const img = document.createElement("img");
+        img.src = iconUrl;
+        img.alt = "";
+        item.appendChild(img);
+      }
+      item.append(document.createTextNode(label));
       return item;
     }));
     bands.replaceChildren();

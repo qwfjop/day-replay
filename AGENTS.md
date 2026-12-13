@@ -757,3 +757,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - `app.py`의 어색한 번역 용어(`제곱평균제곱근`, `볼록 껍질`, `핵심점/경계점/노이즈`)를 영어 원어(`RMS`, `Convex Hull`, `Core/Border/Noise`, `Resampling`)로 정리했다(일반 모드는 쉬운 일상 표현 유지).
 - `Day_Replay_보고서_초안.ipynb`를 학생 어조와 자연스러운 영어 기술 용어로 전면 다듬고, `AGENTS.md`의 모든 주요 질문·요구사항(461건 비교, 프라이버시, VersaTiles Neutrino, 비동기 Reverse Geocoding, Google Maps Timeline 세로 Scrubber·Shadow DOM 캐시 해결·동적 Zoom, DBSCAN 5점 표본 진단·4개 프리셋, XGBoost Interpolation 격리, 일반/전문 용어 모드, `resources.py` 분리, 메세나폴리스 샘플 조정)을 개발 과정·문제 해결·AI 질문 리스트(Antigravity + OpenAI Codex)·소감에 반영했다.
 - 보고서의 `app.py`·`resources.py` 코드 셀을 최신 파일과 바이트 단위로 동기화하고 4장의 스크린샷 첨부를 보존했으며, eTL 제출용 파일명(`유종혁_202691750_Day_Replay.ipynb`) 사본을 함께 생성했다. 23개 단위 테스트와 4개 페이지×2모드 `AppTest`를 모두 통과했다.
+
+### REQ-2026-12-13-126 — 제출 최종 UI·아이콘·가이드·출처 페이지 정리
+- 첨부 아이콘 시트(5종)를 균일 분할해 `assets/icon_{bike,walk,bus,subway,stop}.png`로 저장하고 `resources.py`에 내장해 타임라인 목록과 범주에서 이모지 대신 표시하도록 적용했다.
+- 홈 화면에 Google 지도 타임라인 5단계 내보내기 가이드 이미지(`assets/google_timeline_export.jpg`)와 OwnTracks 등 서드파티 GPX 앱 지원 안내를 추가하고, 샘플을 3개월 기록 1종으로 단일화하며 `Finn`, `ODbL`, `합성 경로와 역 위치`, `기록 품질`, `하루 평균 기록 범위`, `가장 가까운 위치` 문구를 제거했다.
+- 장소명 조회를 카카오맵 로컬 API로 고정해 Nominatim UI를 제거했고, 지도·API 출처와 개인정보 안내는 별도 페이지(`ℹ️ 출처 및 안내`)로 분리했다.
+- `지도와 타임라인`에서 범주(`.replay-legend`)를 지도 위로, 검색 도구 바(`.replay-search-bar`)를 지도 아래로 옮기고 하단을 2열(`이동 흐름` | `영역 검색 결과`)로 배치했다. 23개 단위 테스트, 7개 페이지 `AppTest`, 보고서 노트북 동기화를 모두 검증했다.

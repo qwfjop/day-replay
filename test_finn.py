@@ -96,13 +96,11 @@ class SamplePickerTest(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
 
         ui = AppTest.from_file(app.__file__, default_timeout=25).run()
-        self.assertEqual(ui.session_state["active_sample"], "short")
+        self.assertEqual(ui.session_state["active_sample"], "finn")
         ui.toggle(key="sample_lookup_toggle").set_value(False).run()
-        for sample, count in [("month", 30), ("finn", 91), ("short", 3)]:
-            ui.selectbox(key="sample_picker").set_value(sample).run()
-            self.assertFalse(ui.exception)
-            self.assertFalse(ui.session_state["sample_lookup"])
-            self.assertEqual(len(app.split_route(ui.session_state["active_segments"])), count)
+        self.assertFalse(ui.exception)
+        self.assertFalse(ui.session_state["sample_lookup"])
+        self.assertEqual(len(app.split_route(ui.session_state["active_segments"])), 91)
         ui.radio(key="home_source").set_value("upload").run()
         ui.button[0].click().run()
         self.assertEqual(ui.session_state["home_source"], "sample")

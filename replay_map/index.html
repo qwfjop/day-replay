@@ -14,17 +14,20 @@
     </div>
     <div class="gtl-list" role="list" aria-label="일간 타임라인"></div>
     <div class="replay-map-pane">
-      <div class="replay-tools">
-        <button type="button" data-mode="overview">전체 경로 보기</button>
-        <button type="button" data-mode="rectangle" aria-pressed="false">사각형</button>
-        <button type="button" data-mode="polygon" aria-pressed="false">다각형</button>
-        <button type="button" data-mode="search" disabled>영역 검색</button>
-        <button type="button" data-mode="clear" disabled>영역 지우기</button>
-      </div>
-      <p class="replay-hint" role="status">사각형이나 다각형을 그려 기록을 검색하세요.</p>
+      <div class="replay-legend" aria-label="이동수단 범주"></div>
       <div class="replay-map" aria-label="이동 경로 지도"></div>
-      <div class="replay-legend" aria-label="이동수단 색"></div>
       <p class="replay-status"></p>
+      <div class="replay-search-bar">
+        <span class="replay-search-title">검색</span>
+        <div class="replay-tools">
+          <button type="button" data-mode="overview">전체 경로 보기</button>
+          <button type="button" data-mode="rectangle" aria-pressed="false">사각형</button>
+          <button type="button" data-mode="polygon" aria-pressed="false">다각형</button>
+          <button type="button" data-mode="clear" disabled>선택 해제</button>
+          <button type="button" data-mode="search" disabled>검색</button>
+        </div>
+        <p class="replay-hint" role="status">사각형이나 다각형을 그려 영역을 검색하세요.</p>
+      </div>
     </div>
   </div>
 </section>

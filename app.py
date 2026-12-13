@@ -43,7 +43,7 @@ RESOURCES = resources.RESOURCES
 
 from sklearn.cluster import DBSCAN, HDBSCAN
 from collections import Counter, defaultdict
-from base64 import b64decode, b64encode
+from base64 import b64decode, b64encode, b64encode
 from functools import lru_cache
 import lzma
 import numpy as np
@@ -380,7 +380,7 @@ def show_trips(trips):
         stats["가까이 지난 역"] = station_hints(frame)
         st.dataframe(stats.round(1), hide_index=True)
         st.caption(
-            "경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요. 승하차 여부는 알 수 없어요. 역 위치 · © OpenStreetMap contributors"
+            "경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요. 승하차 여부는 알 수 없어요."
         )
         reliable = stats[stats["횟수"] >= 5]
         if len(reliable) > 1:
@@ -566,9 +566,7 @@ def show_overview(rows, trips, budgets, visits, names):
         return
     data = pd.DataFrame(budgets).set_index("날짜")
     first, last = data.index[0], data.index[-1]
-    st.caption(
-        f"{first} ~ {last} · 기록 {len(data)}일 · 하루 평균 기록 범위 {100-data['기록 부족'].mean()/14.4:.1f}%"
-    )
+    st.caption(f"{first} ~ {last} · 기록 {len(data)}일")
     longest = max(rows, key=lambda r: r["총 체류 시간 (분)"])
     st.write(
         f"가장 자주 간 곳은 **{rows[0]['장소명']}** ({rows[0]['방문 횟수']}회), "
@@ -1361,10 +1359,28 @@ SHORT_TRACKS = ('day_replay_sample_2026-12-08.gpx', 'day_replay_sample_2026-12-0
 
 
 SAMPLES = {
-    "short": "3일 · 12월 8~10일",
-    "month": "1개월 · 11월",
-    "finn": "3개월 · Finn의 9~11월",
+    "finn": "3개월 샘플 기록 (9~11월)",
 }
+
+MODE_ICON_FILES = {
+    "walk": "icon_walk.png",
+    "run": "icon_walk.png",
+    "bike": "icon_bike.png",
+    "bus": "icon_bus.png",
+    "car": "icon_bus.png",
+    "subway": "icon_subway.png",
+    "train": "icon_subway.png",
+}
+
+
+@st.cache_data(show_spinner=False)
+def icon_data_uri(name):
+    return "data:image/png;base64," + b64encode(asset(name)).decode("ascii")
+
+
+def mode_icon_url(mode):
+    filename = MODE_ICON_FILES.get(mode)
+    return icon_data_uri(filename) if filename else ""
 
 
 @st.cache_data(show_spinner=False)
@@ -1452,8 +1468,10 @@ def format_minutes(seconds):
 
 def ensure_data_loaded():
     if "active_segments" not in st.session_state:
-        activate_sample("short")
+        activate_sample("finn")
     st.session_state.setdefault("active_sample", "finn")
+    if st.session_state["active_sample"] not in SAMPLES:
+        st.session_state["active_sample"] = "finn"
     st.session_state.setdefault("stop_min_minutes", 2)
 
 
@@ -1641,7 +1659,10 @@ def show_map(route_days, day, stats, selection, timeline_items=None):
     moves = [[seconds_of_day(leg.start), seconds_of_day(leg.end), leg.label, round(leg.speed_kmh)] for leg in legs]
     bands.extend([lo, hi, False, MODE_COLORS[leg.mode]] for (lo, hi, _, _), leg in zip(moves, legs))
     bands.extend([seconds_of_day(stop.start), seconds_of_day(stop.end), True, None] for stop in stops)
-    legend = list({leg.label: MODE_COLORS[leg.mode] for leg in legs}.items())
+    legend = [
+        [leg.label.split(" ", 1)[-1], MODE_COLORS[leg.mode], mode_icon_url(leg.mode)]
+        for leg in {leg.mode: leg for leg in legs}.values()
+    ]
     first = min(([timed[0][0]] if timed else []) + [visit[0] for visit in visits], default=None)
 
     focus, focus_key = None, "overview"
@@ -1697,16 +1718,21 @@ def show_map(route_days, day, stats, selection, timeline_items=None):
             st.session_state["area_error"] = str(error)
     if st.session_state.get("area_error"):
         st.warning(st.session_state["area_error"])
+
+
+def render_area_results(day):
+    st.subheader("영역 검색 결과")
     rows = st.session_state.get("area_rows")
-    if rows is not None:
-        st.subheader("영역 검색 결과")
-        if not rows:
-            st.info("이 영역에서 기록을 찾지 못했습니다.")
-        for row in rows:
-            pt_label = f"GPS 좌표 {row['count']}개" if is_tech_mode() else f"위치 {row['count']}개"
-            label = f"{row['day']:%Y-%m-%d} · {row['start']:%H:%M}–{row['end']:%H:%M} · {pt_label}"
-            st.button(label, key=f"area-row-{row['day']}", on_click=select_area_day, args=(row, day))
-    st.caption("선 색은 AI가 예측한 이동수단, 회색 점은 체류 지점, 주황색 점은 선택 시각의 위치입니다.")
+    if rows is None:
+        st.caption("지도 아래 검색 도구로 사각형이나 다각형을 그려 영역을 검색해 보세요.")
+        return
+    if not rows:
+        st.info("이 영역에서 기록을 찾지 못했습니다.")
+        return
+    for row in rows:
+        pt_label = f"GPS 좌표 {row['count']}개" if is_tech_mode() else f"위치 {row['count']}개"
+        label = f"{row['day']:%Y-%m-%d} · {row['start']:%H:%M}–{row['end']:%H:%M} · {pt_label}"
+        st.button(label, key=f"area-row-{row['day']}", on_click=select_area_day, args=(row, day))
 
 
 def render_kpis(stats, *, compact=False):
@@ -1891,18 +1917,13 @@ def page_home():
         )
         if choice == "sample":
             if st.session_state["active_source"] != "sample":
-                activate_sample(st.session_state["active_sample"])
+                activate_sample("finn")
                 st.rerun()
-            st.caption({
-                "short": "짧은 경로와 이동수단을 확인하기 좋은 촘촘한 기록이에요.",
-                "month": "11월 한 달 동안 서울을 오간 불규칙한 GPS 기록이에요.",
-                "finn": "합정동에 사는 서울대생 Finn의 91일이에요. 학교에 가는 날과 동대문디자인플라자(DDP)에 가는 날, 경로별로 얼마나 걸리는지 비교해 보세요.",
-            }[st.session_state["active_sample"]])
-            st.caption("왼쪽 메뉴에서 샘플을 바꾸거나 장소명 자동 조회를 끌 수 있어요.")
+            st.caption("서울 마포구~관악구·동대문 일대를 오간 3개월(91일) 샘플 기록입니다. 통학 경로 비교와 생활 패턴을 바로 체험해 보세요.")
         else:
             st.caption(
                 "업로드한 파일은 현재 세션의 임시 메모리에서 처리하며 디스크에 저장하지 않습니다. "
-                "Google 지도 앱에서 내보낸 iPhone·Android 타임라인 JSON을 지원합니다. 민감한 기록은 앱을 로컬에서 분석하세요."
+                "Google 지도 앱에서 내보낸 iPhone·Android 타임라인 JSON은 물론, **OwnTracks** 같은 서드파티 위치 기록 앱의 GPX 파일도 그대로 올릴 수 있습니다."
             )
             uploads = st.file_uploader("GPX 또는 Google 타임라인 JSON", type=["gpx", "json"], accept_multiple_files=True)
             if uploads:
@@ -1917,6 +1938,18 @@ def page_home():
                     st.session_state["active_errors"] = errors
                     clear_date_selection()
                     st.rerun()
+            with st.expander("📱 Google 지도 타임라인 내보내기 방법 (OwnTracks 등 서드파티 앱 지원)", expanded=True):
+                st.image(asset("google_timeline_export.jpg"), width="stretch")
+                st.markdown(
+                    """
+                    1. Google 지도 앱 우측 상단의 **프로필 사진**을 누릅니다.
+                    2. 메뉴에서 **Your timeline(내 타임라인)**을 선택합니다.
+                    3. 타임라인 화면 우측 상단의 **`⋯` 버튼**을 누릅니다.
+                    4. **Location and privacy settings(위치 및 개인정보 설정)**로 들어갑니다.
+                    5. **Export Timeline data(타임라인 데이터 내보내기)**를 눌러 JSON 파일을 저장한 뒤 위에 올려 주세요.
+                    - Google 지도 외에도 **OwnTracks** 등 서드파티 위치 기록 앱에서 내보낸 **GPX 파일**을 그대로 사용할 수 있습니다.
+                    """
+                )
             st.button("샘플 기록으로 돌아가기", on_click=return_to_sample)
 
         segs = st.session_state["active_segments"]
@@ -1924,26 +1957,26 @@ def page_home():
         n_points = sum(len(s) for s in segs)
         st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록 {n_points:,}개")
 
-    if st.session_state["active_source"] == "sample":
-        st.caption("합성 경로와 역 위치 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · ODbL")
-    if st.button("Finn의 91일로 통학 경로 비교하기",type="primary"):
+    if st.button("3개월 샘플로 통학 경로 비교하기", type="primary"):
         activate_sample("finn")
         st.session_state["open_demo"] = True
         st.rerun()
     st.markdown("### 주요 기능")
     col1, col2 = st.columns(2)
     with col1:
+        st.markdown("**📊 생활 패턴**")
+        st.write("기간별 이동 요약, 월별 생활 반경, 요일별 자주 가는 장소 패턴을 한눈에 보여 줍니다.")
         st.markdown("**🗺️ 지도와 타임라인**")
-        st.write("AI가 예측한 이동수단을 시간과 지도 위에 색으로 함께 보여 줍니다. 시간축을 움직이면 그 순간의 위치와 속도가 보입니다.")
-        st.markdown("**📅 시간 분석 · 날짜별 비교**")
-        st.write("여러 날의 이동 거리, 이동 시간, 정지 시간, 체류 지점 수를 비교합니다.")
-        st.markdown("**🏆 방문 장소와 군집 분석**" if is_tech_mode() else "**🏆 자주 방문한 장소 분석**")
-        st.write("자주 머문 곳을 묶고, 두 장소 사이에 얼마나 걸렸는지와 하루를 어디서 보냈는지 살펴봐요.")
+        st.write("세로 시간축을 움직이며 하루 이동 경로와 예측된 이동수단, 영역 검색, 기록 내보내기(Markdown·CSV·GPX)를 함께 확인합니다.")
+        st.markdown("**🏆 방문 장소**")
+        st.write("자주 머문 곳을 범위별로 묶어 지도에서 확인하고, 장소를 클릭해 최근 방문 날짜와 체류 내역을 살펴봅니다.")
     with col2:
         st.markdown("**🚇 이동 경로 비교**")
-        st.write("다른 길로 갔다면 얼마나 걸렸을지 계산하고, 원하는 도착 시각에 맞춰 출발 시간을 정해 보세요.")
-        st.markdown("**📥 지도와 타임라인에서 내보내기**")
-        st.write("선택한 날짜의 이동 기록을 Markdown, CSV, GPX로 내려받습니다.")
+        st.write("같은 출발지·목적지 사이를 오간 경로별 소요 시간을 비교하고, 대체 경로 절약 시간과 추천 출발 시각을 계산합니다.")
+        st.markdown("**⏱️ 시간 분석**")
+        st.write("요일·시간대별 체류/이동 시간표와 일별·주별·월별 시간 사용 비율을 분석합니다.")
+        st.markdown("**ℹ️ 출처 및 안내**")
+        st.write("사용된 지도 타일, 장소명 조회 API, 공개 데이터 출처와 개인정보 처리 기준을 확인할 수 있습니다.")
 
     st.markdown("### 사용 방법")
     st.markdown(
@@ -2216,34 +2249,18 @@ def grading_gpx_checkbox_key():
 
 
 def use_kakao():
-    """카카오 키가 있고 사이드바에서 카카오맵을 골랐는지 확인한다."""
-    return bool(kakao_api_key()) and st.session_state.get("place_provider", KAKAO_PROVIDER) == KAKAO_PROVIDER
+    return bool(kakao_api_key())
 
 
 def resolve_geocode_provider():
     source = st.session_state["active_source"]
     if source == "sample" and not st.session_state.get("sample_lookup", True):
         return None, "", False, "", "장소명 조회가 꺼져 있어요. 왼쪽 메뉴에서 다시 켤 수 있어요."
-    endpoint = local_nominatim_endpoint()
-    sample = source == "sample"
-    # 사이드바에서 카카오맵을 고르면 샘플은 바로, 업로드 기록은 조회를 켰을 때 카카오맵으로 찾는다.
-    if use_kakao():
-        if not sample and not st.session_state.get("kakao_places_enabled", False):
-            return None, "", False, "", "왼쪽 메뉴에서 카카오맵 장소 조회를 켜면 장소나 주소가 표시됩니다."
-        return KAKAO_PROVIDER, KAKAO_COORD2ADDRESS_URL, False, kakao_api_key(), None
-    private_endpoint, token = ("", "") if sample or endpoint else private_nominatim_config()
-    if sample or not (endpoint or (private_endpoint and token)):
-        endpoint = os.getenv("NOMINATIM_REVERSE_URL", NOMINATIM_REVERSE_URL).strip()
-        if not endpoint:
-            return None, "", False, "", "공개 Nominatim 조회가 꺼져 있습니다."
-        if not sample and not st.session_state.get(grading_gpx_checkbox_key() or "", False):
-            return None, "", False, "", "개인정보가 없는 채점용 기록는 왼쪽 메뉴에서 장소 조회를 켤 수 있습니다."
-        return "공개 Nominatim", endpoint, False, "", None
-    if endpoint:
-        return "로컬 Nominatim", endpoint, True, "", None
-    if not st.session_state.get("private_places_enabled", False):
-        return None, "", False, "", "왼쪽 메뉴에서 Nominatim 자동 조회를 켜면 장소나 주소가 표시됩니다."
-    return "전용 Nominatim", private_endpoint, False, token, None
+    if not use_kakao():
+        return None, "", False, "", "카카오맵 API 키가 설정되어 있지 않아 좌표 기준으로 표시합니다."
+    if source != "sample" and not st.session_state.get("kakao_places_enabled", False):
+        return None, "", False, "", "왼쪽 메뉴에서 카카오맵 장소 조회를 켜면 장소나 주소가 표시됩니다."
+    return KAKAO_PROVIDER, KAKAO_COORD2ADDRESS_URL, False, kakao_api_key(), None
 
 
 def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None, settings=None):
@@ -2498,6 +2515,7 @@ def _build_timeline_items(day_segments, stats, results):
                 "kind": "stop",
                 "index": index,
                 "icon": "📍",
+                "iconUrl": icon_data_uri("icon_stop.png"),
                 "title": title,
                 "subtitle": subtitle,
                 "time": f"{stop.start:%H:%M}–{stop.end:%H:%M}",
@@ -2518,6 +2536,7 @@ def _build_timeline_items(day_segments, stats, results):
                 "kind": "leg",
                 "index": index,
                 "icon": icon,
+                "iconUrl": mode_icon_url(leg.mode),
                 "title": f"{mode_name} · {leg.distance_m / 1000:.1f} km · {mins}분",
                 "subtitle": f"평균 {leg.speed_kmh:.0f} km/h",
                 "time": f"{leg.start:%H:%M}–{leg.end:%H:%M}",
@@ -2568,10 +2587,6 @@ def _render_timeline_map_body(route_days, day, day_segments, stats, job, disable
 
     timeline_items = _build_timeline_items(day_segments, stats, results)
     show_map(route_days, day, stats, st.session_state.get(timeline_selection_key(day)), timeline_items=timeline_items)
-
-    if results:
-        source_note = "카카오" if (job and job.provider == KAKAO_PROVIDER) else "OpenStreetMap"
-        st.caption(f"장소 출처 · {source_note} · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
     return done
 
 
@@ -2657,10 +2672,11 @@ def page_map_timeline():
     else:
         _render_timeline_map_body(route_days, day, day_segments, stats, job, disabled_msg)
 
-    with st.expander("📈 이동 흐름 · 시간별 속도 & 이동수단 요약", expanded=False):
-        if st.session_state.active_source == "sample":
-            st.caption("이동수단 예측에만 15초 간격으로 보간한 위치를 사용해요. 직선으로 추정한 위치라 실제 속도 변화와 다를 수 있어요.")
+    flow_col, search_col = st.columns([1.0, 1.35], gap="medium")
+    with flow_col:
         render_motion(stats)
+    with search_col:
+        render_area_results(day)
     with st.expander("이 날짜의 기록 내려받기"):
         show_export(day,day_segments,stats)
     gaps = prediction_gaps(day_segments, stats.stops)
@@ -2916,15 +2932,6 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
         merge = st.checkbox("20분 미만의 경유지를 포함해 이동 연결", value=True) if section == "반복 이동과 통학 경로" else True
         intervals = []
         trips, budgets = summarize(route_days, visits, names, 20 if merge else 0, intervals)
-        with st.expander("기록 품질"):
-            segments = [seg for group in route_days.values() for seg in group]
-            raw = sum(map(len,segments))
-            added = sum(len(prediction_points(seg))-sum(p.timestamp is not None for p in seg) for seg in segments)
-            missing = sum(b["기록 부족"] for b in budgets)
-            st.write(f"원본 {raw:,}점 · 이동수단 예측용 보간 {added:,}점")
-            if budgets:
-                st.write(f"기록일 {len(budgets)}일 · 분석 가능한 시간 {100-missing/(14.4*len(budgets)):.1f}% · 기록 부족 {duration_text(missing)}")
-                st.caption("하루 중 기록 전후 시간과 체류·이동으로 확인하기 어려운 시간을 공백으로 계산해요.")
         if section == "생활 패턴 요약":
             show_overview(rows, trips, budgets, visits, names)
             if "links" in st.session_state:
@@ -3029,7 +3036,6 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     st.html("<table>" + "".join(table_rows) + "</table>")
     if unresolved_count:
         st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건도 좌표로 묶었어요.")
-    st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
     return True
 
 
@@ -3110,7 +3116,6 @@ def _render_visited_places_summary(rows, unresolved_count):
     st.html("<table>" + "".join(table_rows) + "</table>")
     if unresolved_count:
         st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건도 좌표로 묶었어요.")
-    st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
 
 
 def _get_cluster_settings():
@@ -3436,6 +3441,23 @@ def show_export(day, day_segments, stats):
             st.info("이 날짜에 경로 기록이 없습니다.")
 
 
+def page_credits():
+    st.title("ℹ️ 출처 및 안내")
+    st.markdown(
+        """
+        ### 지도 및 데이터 출처
+        - **지도 배경 타일**: [VersaTiles Neutrino](https://versatiles.org/) · [OpenStreetMap Contributors](https://www.openstreetmap.org/copyright)
+        - **장소명 조회 (Reverse Geocoding)**: [카카오맵 로컬 API](https://developers.kakao.com/docs/latest/ko/local/dev-guide)
+        - **과거 날씨 비교**: [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) (CC BY 4.0)
+        - **이동수단 예측 모델 학습 데이터**: [Microsoft GeoLife GPS Trajectories](https://www.microsoft.com/en-us/download/details.aspx?id=52367)
+
+        ### 개인정보 처리 안내
+        - 업로드한 GPX·Google 타임라인 JSON 파일은 현재 브라우저 세션의 임시 메모리에서만 처리되며 디스크나 서버 로그에 저장되지 않습니다.
+        - 장소명 조회(카카오맵 로컬 API)와 과거 날씨 조회(Open-Meteo)는 사용자가 직접 켠 경우에만 필요한 최소 좌표만 전송합니다.
+        """
+    )
+
+
 def main():
     st.set_page_config(page_title="Day Replay — 위치 기록 탐색기", page_icon="🗺️", layout="wide")
     ensure_data_loaded()
@@ -3458,21 +3480,18 @@ def main():
                 ),
                 commute_page, time_page,
             ],
+            "도구": [
+                st.Page(page_credits, title="출처 및 안내", icon="ℹ️"),
+            ],
         }
     )
     if st.session_state.pop("open_demo",False):
         st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=100,cluster_min_points=15,stop_min_minutes=2)
-        st.session_state.pop("sample_picker",None)
         st.session_state.pop("home_source",None)
         st.switch_page(commute_page)
     if st.session_state["active_source"] == "sample":
-        st.session_state.setdefault("sample_picker",st.session_state.active_sample)
-        sample = st.sidebar.selectbox("샘플 기록", list(SAMPLES),
-            format_func=SAMPLES.__getitem__, key="sample_picker")
-        if sample != st.session_state["active_sample"]:
-            activate_sample(sample)
         enabled = st.sidebar.toggle("샘플 장소명 자동 조회", value=st.session_state.get("sample_lookup", True),
-            key="sample_lookup_toggle", help="끄면 카카오와 Nominatim에 새 장소 조회를 보내지 않아요.")
+            key="sample_lookup_toggle", help="끄면 카카오맵에 새 장소 조회를 보내지 않아요.")
         st.session_state["sample_lookup"] = enabled
         if not enabled:
             cancel_lookup()
@@ -3486,13 +3505,6 @@ def main():
         st.session_state["tech_mode"] = sidebar_tech
         st.rerun()
     st.sidebar.caption(f"현재 기록 · {active_dataset_label()}")
-    if kakao_api_key():
-        st.sidebar.radio(
-            "장소명 불러오기",
-            [KAKAO_PROVIDER, OSM_PROVIDER],
-            key="place_provider",
-            help="체류 지점의 장소명을 어느 서비스에서 찾을지 고릅니다. 바꾸면 장소명을 다시 불러옵니다.",
-        )
     uploaded = st.session_state["active_source"] == "upload"
     if uploaded and use_kakao():
         st.sidebar.checkbox(
@@ -3500,19 +3512,6 @@ def main():
             key="kakao_places_enabled",
             help="켜면 체류 지점 좌표만 카카오맵 로컬 API로 보내 건물명이나 주소를 찾습니다.",
         )
-    elif uploaded and not local_nominatim_endpoint():
-        if all(private_nominatim_config()):
-            st.sidebar.checkbox(
-                "업로드 기록의 체류 장소 자동 조회",
-                key="private_places_enabled",
-                help="켜면 날짜를 고를 때마다 해당 날짜의 체류 지점 좌표만 전용 Nominatim 서버에 전송합니다.",
-            )
-        elif grading_gpx_checkbox_key() and os.getenv("NOMINATIM_REVERSE_URL", NOMINATIM_REVERSE_URL).strip():
-            st.sidebar.checkbox(
-                "개인정보 없는 채점용 기록",
-                key=grading_gpx_checkbox_key(),
-                help="켜면 날짜를 고를 때마다 체류 지점 좌표만 공개 Nominatim으로 보냅니다.",
-            )
     nav.run()
 
 
