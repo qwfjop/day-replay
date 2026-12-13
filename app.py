@@ -61,11 +61,6 @@ def load_model():
     return booster, metadata
 
 
-@lru_cache(maxsize=1)
-def load_metrics():
-    return json.loads(asset("transport_metrics.json"))
-
-
 def haversine_m(lat1, lon1, lat2, lon2):
     lat1, lon1, lat2, lon2 = map(np.radians, (lat1, lon1, lat2, lon2))
     value = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
@@ -3044,14 +3039,6 @@ def render_motion(stats):
         width="stretch",
         column_config={"아이콘": st.column_config.ImageColumn("", width="small")},
     )
-
-    metrics = load_metrics()
-    if metrics:
-        st.caption(
-            "GPS 기록을 1분씩 나눠서 얼마나 빠르게 움직였는지, 얼마나 자주 멈췄는지 등을 보고 이동수단을 추정해요. "
-            f"학습에 쓰지 않은 {metrics['held_out_user_count']}명의 기록에서 정확도는 "
-            f"{metrics['accuracy'] * 100:.1f}%였어요. 버스와 자동차, 지하철과 도보는 서로 헷갈릴 수 있어요."
-        )
 
 
 def group_place_visits(visits):
