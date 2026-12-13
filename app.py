@@ -2279,7 +2279,7 @@ def is_tech_mode():
 
 def page_home():
     ensure_data_loaded()
-    st.title("🗺️ Day Replay")
+    st.title("Day Replay")
     st.subheader("위치 기록 탐색기")
     st.write(
         "GPX나 Google 타임라인 JSON을 올리면 이동 경로와 머문 곳을 지도에서 확인하고, "
@@ -3789,7 +3789,7 @@ def show_export(day, day_segments, stats):
 
 
 def page_credits():
-    st.title("ℹ️ 출처 및 안내")
+    st.title("출처 및 안내")
     st.markdown(
         """
         ### 지도 및 데이터 출처
@@ -3819,7 +3819,7 @@ def page_credits():
 
 
 def main():
-    st.set_page_config(page_title="Day Replay — 위치 기록 탐색기", page_icon="🗺️", layout="wide")
+    st.set_page_config(page_title="Day Replay — 위치 기록 탐색기", layout="wide")
     ensure_data_loaded()
 
     overview_page = st.Page(page_overview, title="생활 패턴", icon="📊")

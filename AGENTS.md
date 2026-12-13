@@ -990,3 +990,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `weekly_heatmap()`의 `st.multiselect` 기본값을 빈 리스트(`[]`)로 두고 미선택 시 안내 문구만 표시, 클러스터 옵션을 방문 횟수 내림차순으로 정렬, 히트맵 높이를 `360px`로 늘리고 `paddingInner=0.14`·`labelOverlap=False`로 7개 요일 모두 선명하게 표시.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건(빈 초기 상태 및 2개 장소 선택 상태 모두 확인).
+
+- `REQ-2026-12-13-159` (2026-12-13 KST):
+  - 요청: 웹사이트 상단 제목(`head title` 및 페이지 타이틀)에 있는 이모지 제거.
+  - 반영: `app.py`에서 `st.title("🗺️ Day Replay")` → `st.title("Day Replay")`, `st.title("ℹ️ 출처 및 안내")` → `st.title("출처 및 안내")`, `st.set_page_config`의 `page_icon="🗺️"` 제거, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과).
