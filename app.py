@@ -24,6 +24,8 @@ import altair as alt
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 import pandas as pd
+import pydeck as pdk
+from scipy.spatial import ConvexHull
 import streamlit as st
 
 from sklearn.cluster import DBSCAN
@@ -1462,7 +1464,7 @@ def aggregate_place_visits(
                 color = "#2563eb"
             elif label >= 0:
                 color = "#ea580c"
-            cluster_points.append({"lat": lat, "lon": lon, "color": color})
+            cluster_points.append({"lat": lat, "lon": lon, "color": color, "cluster": int(label)})
     cluster_keys = {
         coordinate: (int(label) if label >= 0 else coordinate)
         for coordinate, label in zip(coordinates, labels)
@@ -1741,6 +1743,40 @@ def render_motion(stats):
         )
 
 
+def show_cluster_map(points):
+    frame = pd.DataFrame(points)
+    palette = [(180, 120, 0), (163, 54, 139), (0, 137, 130), (89, 73, 178)]
+    outlines = []
+    for cluster, members in frame[frame["cluster"] >= 0].groupby("cluster"):
+        # 20m 여백을 두어 점이 일렬로 있는 군집도 영역으로 보이게 한다.
+        lat_pad = 20 / 111_320
+        lon_pad = lat_pad / max(0.01, math.cos(math.radians(members["lat"].mean())))
+        padded = [
+            [lon + lon_pad * math.cos(angle), lat + lat_pad * math.sin(angle)]
+            for lon, lat in zip(members["lon"], members["lat"])
+            for angle in (i * math.pi / 4 for i in range(8))
+        ]
+        hull = ConvexHull(padded)
+        boundary = [padded[index] for index in hull.vertices]
+        color = palette[int(cluster) % len(palette)]
+        outlines.append({"boundary": boundary, "fill": [*color, 45], "stroke": [*color, 220]})
+
+    layers = []
+    if outlines:
+        layers.append(pdk.Layer(
+            "PolygonLayer", outlines, get_polygon="boundary", get_fill_color="fill",
+            get_line_color="stroke", stroked=True, line_width_min_pixels=2,
+        ))
+    frame["rgb"] = frame["color"].map(lambda color: list(bytes.fromhex(color[1:])))
+    layers.append(pdk.Layer(
+        "ScatterplotLayer", frame, get_position="[lon, lat]", get_fill_color="rgb",
+        get_radius=16, radius_min_pixels=4,
+    ))
+    view = pdk.data_utils.compute_view(frame[["lon", "lat"]].to_numpy())
+    view.zoom = min(view.zoom, 15)
+    st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=360)
+
+
 def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings):
     radius, min_points = cluster_settings
     st.caption(
@@ -1777,7 +1813,8 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
 
     st.subheader("체류 지점 지도 (DBSCAN)")
     st.markdown("🔵 핵심점 (Core) · 🟠 경계점 (Border) · ⚪ 노이즈 (Noise)")
-    st.map(pd.DataFrame(cluster_points), color="color", size=16, height=360)
+    show_cluster_map(cluster_points)
+    st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
     st.subheader("묶인 장소별 방문 기록")
     clusters = [row for row in rows if row["체류 좌표 수"] > 1]
     if not clusters:

@@ -5,3 +5,5 @@ defusedxml>=0.7.1
 beautifulsoup4>=4.12,<5
 xgboost==2.1.4
 scikit-learn>=1.6,<2
+pydeck>=0.8,<1
+scipy>=1.9,<2
