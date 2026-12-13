@@ -2575,7 +2575,41 @@ def _build_timeline_items(day_segments, stats, results):
             },
         ))
     events.sort(key=lambda event: event[0] or datetime.max.replace(tzinfo=SEOUL))
-    return [item for _, item in events]
+    merged = []
+    for _, item in events:
+        if (
+            merged
+            and merged[-1]["kind"] == "stop"
+            and item["kind"] == "stop"
+        ):
+            prev = merged[-1]
+            prev_stop = stats.stops[prev["index"]]
+            curr_stop = stats.stops[item["index"]]
+            same_name = (
+                prev["title"] == item["title"]
+                and not prev["title"].startswith("체류 지점 ")
+            )
+            nearby = haversine_meters(prev_stop.coordinate, curr_stop.coordinate) <= 60.0
+            if same_name or nearby:
+                end_dt = max(prev.get("_end", prev_stop.end), curr_stop.end)
+                start_dt = prev.get("_start", prev_stop.start)
+                total_pts = prev.get("_pts", prev_stop.point_count) + curr_stop.point_count
+                mins = (end_dt - start_dt).total_seconds() / 60.0
+                lat, lon = prev_stop.coordinate
+                pt_text = f"GPS 좌표 {total_pts}개" if is_tech_mode() else f"위치 {total_pts}개"
+                prev["_start"] = start_dt
+                prev["_end"] = end_dt
+                prev["_pts"] = total_pts
+                prev["time"] = f"{start_dt:%H:%M}–{end_dt:%H:%M}"
+                prev["endSecond"] = seconds_of_day(end_dt)
+                prev["subtitle"] = f"체류 {mins:.0f}분 · {pt_text} · {lat:.4f}, {lon:.4f}"
+                continue
+        merged.append(item)
+    for item in merged:
+        item.pop("_start", None)
+        item.pop("_end", None)
+        item.pop("_pts", None)
+    return merged
 
 
 def _render_timeline_map_body(route_days, day, day_segments, stats, job, disabled_msg):
