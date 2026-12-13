@@ -514,7 +514,7 @@ def rainfall(lat,lon,start,end):
 def weather_panel(frame, fallback_frame=None):
     with st.expander("비가 온 날은 더 오래 걸렸을까?"):
         st.caption("출발 지역의 일 강수량 기준 · [Open-Meteo](https://open-meteo.com/) · CC BY 4.0")
-        if not st.checkbox("출발지 평균 좌표(소수점 한 자리)와 기간을 Open-Meteo로 보내 조회",key="weather-"+dataset_key()):
+        if not st.checkbox("위치 정보와 기간을 Open-Meteo로 보내 조회할래요",key="weather-"+dataset_key()):
             return
         target_frame = frame
         used_fallback = False
@@ -564,31 +564,10 @@ def weather_panel(frame, fallback_frame=None):
         c2.metric(f"비 안 온 날 ({len(dry)}일)", f"{dry_med:.1f}분")
         c3.metric("소요 시간 차이", f"{diff:+.1f}분")
         chart_df = pd.DataFrame(
-            [
-                {"구분": "비 온 날 (1mm 이상)", "중앙값(분)": round(wet_med, 1), "표시": f"{wet_med:.1f}분"},
-                {"구분": "비 안 온 날 (1mm 미만)", "중앙값(분)": round(dry_med, 1), "표시": f"{dry_med:.1f}분"},
-            ]
+            {"중앙값(분)": [round(wet_med, 1), round(dry_med, 1)]},
+            index=["비 온 날", "비 안 온 날"],
         )
-        max_val = max(wet_med, dry_med) * 1.18
-        base = alt.Chart(chart_df).encode(
-            y=alt.Y("구분:N", sort=["비 온 날 (1mm 이상)", "비 안 온 날 (1mm 미만)"], title=None),
-            x=alt.X("중앙값(분):Q", title="일별 소요 시간 중앙값 (분)", scale=alt.Scale(domain=[0, max_val])),
-        )
-        bars = base.mark_bar(cornerRadiusEnd=6, size=26).encode(
-            color=alt.Color(
-                "구분:N",
-                scale=alt.Scale(
-                    domain=["비 온 날 (1mm 이상)", "비 안 온 날 (1mm 미만)"],
-                    range=["#3B82F6", "#94A3B8"],
-                ),
-                legend=None,
-            ),
-            tooltip=["구분:N", alt.Tooltip("중앙값(분):Q", format=".1f", title="중앙값(분)")],
-        )
-        labels = base.mark_text(align="left", baseline="middle", dx=6, fontWeight="bold").encode(
-            text="표시:N",
-        )
-        st.altair_chart((bars + labels).properties(height=130), use_container_width=True)
+        st.bar_chart(chart_df, horizontal=True, x_label="일별 소요 시간 중앙값 (분)", y_label="", height=180)
         st.caption("하루 강수량 1mm 이상을 비 온 날로 구분해요.")
 
 
