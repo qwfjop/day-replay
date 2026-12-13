@@ -510,9 +510,7 @@ def _endpoint_icon_uri(rgb: tuple[int, int, int], letter: str, size: int = 48) -
 
 
 def show_trips(trips):
-    st.caption(
-        f"{MIN_COMPARABLE_TRIPS}회 이상 반복된 이동 구간만 비교해요. 경유지 연결을 켜면 20분 이상 머문 곳끼리 비교하며, 같은 날 기록 중 10분 넘게 끊긴 이동은 제외했어요."
-    )
+    st.caption(f"{MIN_COMPARABLE_TRIPS}회 이상 반복된 이동 구간만 비교해요.")
     if not trips:
         st.info("비교할 이동이 없어요. 체류 시간이나 군집 범위를 조절해 보세요.")
         return
@@ -549,7 +547,12 @@ def show_trips(trips):
             rows = st.session_state[table_key].get("selection", {}).get("rows", [])
             st.session_state[selection_key] = stats.iloc[rows[0]]["경로"] if rows else "전체"
 
+        min_max = (
+            frame.groupby("경로")["소요 시간(분)"]
+            .agg(lambda s: f"{s.min():.1f} ~ {s.max():.1f}")
+        )
         display_stats = stats.round(1).copy()
+        display_stats["최단 ~ 최장(분)"] = display_stats["경로"].map(min_max)
         display_stats.insert(
             0,
             "색",
@@ -558,6 +561,9 @@ def show_trips(trips):
                 for i in range(len(display_stats))
             ],
         )
+        display_stats = display_stats[
+            ["색", "경로", "횟수", "중앙값(분)", "최단 ~ 최장(분)", "표준편차(분)", "가까이 지난 역"]
+        ]
         st.dataframe(
             display_stats,
             hide_index=True,
@@ -577,17 +583,20 @@ def show_trips(trips):
                 f"5회 이상 이동한 경로 중 중앙값이 가장 짧은 건 {fastest['경로']}({fastest['중앙값(분)']:.1f}분), "
                 f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
             )
-        selected = st.selectbox("비교할 경로", ["전체", *stats["경로"]], key=selection_key)
+        selected = st.session_state.get(selection_key, "전체")
+        if selected not in {"전체", *stats["경로"]}:
+            selected = "전체"
+            st.session_state[selection_key] = "전체"
         if selected != "전체":
             frame = frame[frame["경로"] == selected].reset_index(drop=True)
+            st.caption(f"현재 **{selected}**만 보고 있어요.")
+            if st.button("전체 경로 보기", key=f"reset-{selection_key}"):
+                st.session_state[selection_key] = "전체"
+                st.rerun()
         minutes = frame["소요 시간(분)"]
         st.caption(
-            f"선택한 구간에서 총 {minutes.sum()/60:.1f}시간을 보냈어요. 경유지에서 기다린 시간도 포함해요."
+            f"선택한 구간({len(frame)}회)에서 총 {minutes.sum()/60:.1f}시간을 보냈어요."
         )
-        a, b, c = st.columns(3)
-        a.metric("이동 횟수", f"{len(frame)}회")
-        b.metric("중앙값", f"{minutes.median():.1f}분")
-        c.metric("최단 ~ 최장", f"{minutes.min():.1f} ~ {minutes.max():.1f}분")
         representative = int((minutes-minutes.median()).abs().idxmin())
 
     with right_col:
@@ -3067,7 +3076,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     )
     if section != "방문 장소와 군집 분석":
         names = {row["_key"]: row["장소명"] for row in rows}
-        merge = st.checkbox("20분 미만의 경유지를 포함해 이동 연결", value=True) if section == "반복 이동과 통학 경로" else True
+        merge = True
         intervals = []
         trips, budgets = summarize(route_days, visits, names, 20 if merge else 0, intervals)
         if section == "생활 패턴 요약":
@@ -3603,7 +3612,7 @@ def page_credits():
           - **◌ Noise (점선 원)**: 어느 Cluster에도 속하지 않는 이상치 또는 단발성 체류 지점
           - **색 테두리 (Convex Hull)**: 같은 Cluster에 속한 점들을 감싼 볼록 다각형 영역
         - **RMS (Root Mean Square)**: 경로 간 유사도 및 월별 생활 반경 계산에 사용하는 제곱평균제곱근 거리
-        - **경로 구분**: 각 이동 경로를 거리순으로 보간한 뒤, 출발·도착지 내부 오차(양 끝 8%)를 제외하고 두 경로 선분 사이의 대칭 P75 수직 거리(Cross-Track Distance)와 Complete-Linkage 계층 군집으로 유사한 경로를 묶습니다. `이동 경로 비교`에서는 서로 다른 목적지가 한 군집으로 섞이지 않도록 `DBSCAN (eps=800m, min_samples=5)` 기준으로 출발지·도착지를 묶습니다.
+        - **경로 구분**: 각 이동 경로를 거리순으로 보간한 뒤, 출발·도착지 내부 오차(양 끝 8%)를 제외하고 두 경로 선분 사이의 대칭 P75 수직 거리(Cross-Track Distance)와 Complete-Linkage 계층 군집으로 유사한 경로를 묶습니다. `이동 경로 비교`에서는 서로 다른 목적지가 한 군집으로 섞이지 않도록 `DBSCAN (eps=800m, min_samples=5)` 기준으로 출발지·도착지를 묶으며, 환승 등 20분 미만 경유지는 하나의 이동으로 자동 연결하고 10분 이상 기록이 끊긴 이동은 제외합니다.
         - **P90 (90th percentile)**: 과거 이동 시간 분포에서 상위 90% 기준 소요 시간(여유 출발 시각 계산에 활용)
         - **XGBoost**: Microsoft GeoLife 데이터로 학습해 1분 단위 속도·가속도·정지 비율 등으로 이동수단을 예측하는 분류 모델
         - **Reverse Geocoding**: GPS 좌표(위도·경도)를 건물명 또는 도로명 주소로 변환하는 과정(카카오맵 로컬 API 사용)

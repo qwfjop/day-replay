@@ -852,3 +852,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `show_trips()`에서 상단 2열에는 경로 요약 표·요약 지표(좌)와 지도(우)만 남기고, `compare_alternative`, `departure_plan`, `weather_panel`을 2열 바깥 full-width 영역으로 이동.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 비교 표 3행 렌더링 확인.
+
+- `REQ-2026-12-13-140` (2026-12-13 KST):
+  - 요청: `이동 경로 비교`에서 `20분 미만의 경유지를 포함해 이동 연결` 체크박스를 제거하고, 표와 중복되는 아래 큰 지표(`이동 횟수`, `중앙값`, `최단 ~ 최장`)와 `비교할 경로` 드롭다운을 깔끔하게 통합 정리.
+  - 반영:
+    - `app.py` `_render_visited_places_body()`에서 20분 미만 경유지 연결을 항상 켜짐(`merge = True`)으로 고정하고 체크박스 제거(설명은 `ℹ️ 출처 및 안내`로 이동).
+    - `show_trips()` 표에서 `P90 (분)` 대신 `최단 ~ 최장(분)` 열을 넣어 표 하나로 경로별 핵심 통계를 완결하고, 아래 중복 `st.metric` 3개와 `비교할 경로` 드롭다운 제거(경로 선택 시에만 `전체 경로 보기` 버튼 노출).
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 표 열(`색`, `경로`, `횟수`, `중앙값(분)`, `최단 ~ 최장(분)`, `표준편차(분)`, `가까이 지난 역`)·중복 지표 제거 확인.
