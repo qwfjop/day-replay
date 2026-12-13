@@ -903,3 +903,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `app.py` `MODE_ICON_FILES`에서 `run`→`icon_run.png`, `car`→`icon_car.png`, `train`→`icon_train.png` 등 7개 이동수단 각각에 전용 아이콘 연결.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
   - 검증: 8개 아이콘 `icon_data_uri()` 64×64 RGBA 투명 배경·내용 픽셀 검증, `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건.
+
+- `REQ-2026-12-13-146` (2026-12-13 KST):
+  - 요청: 각 이동수단별 엑센트 컬러를 새 아이콘의 단일 색상에 맞춰 통일(및 직전 `resources.py` 편집 시 누락된 `neutrino.json`/`olms.js` 등 후속 키 복구).
+  - 반영:
+    - `resources.py`를 `3d87473` 기준으로 복구한 뒤 `RESOURCES = { ... }` 내부의 `icon_*.png` 8개만 교체·추가해 `finn.zip`, `neutrino.json`, `olms.js` 등 모든 리소스 키 보존 확인.
+    - `app.py` `MODE_COLORS`를 각 새 아이콘에서 추출한 실제 색상으로 업데이트: `Walking=#5aae6f`, `Running=#a3e34e`, `Cycling=#4dcee3`, `Car=#ed4e4c`, `Bus=#35d13e`, `Subway=#00b2ff`, `Train=#ffc346`.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline`·`page_commute` 예외 0건.
