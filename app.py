@@ -1780,10 +1780,6 @@ def export_gpx(segments):
 SHORT_TRACKS = ('day_replay_sample_2026-12-08.gpx', 'day_replay_sample_2026-12-09.gpx', 'day_replay_sample_2026-12-10.gpx')
 
 
-# 카카오 좌표 조회에서 건물명이 비어 있는 샘플 방문지
-SAMPLE_PLACE_NAMES = {"서울특별시 중구 을지로 281": "동대문디자인플라자"}
-
-
 SAMPLES = {
     "finn": "3개월 샘플 기록 (9~11월)",
 }
@@ -2563,8 +2559,6 @@ def run_geocode_job(job: GeocodeJob):
         for attempt in range(3):
             try:
                 place = lookup_kakao_cached(coordinate, job.token)
-                if job.job_key[0] == "sample" and place and place.name in SAMPLE_PLACE_NAMES:
-                    place = replace(place, name=SAMPLE_PLACE_NAMES[place.name])
                 failed = False
                 break
             except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
@@ -2647,7 +2641,6 @@ def ensure_geocode_job(route_days, stop_min_minutes, priority_day=None, settings
         endpoint,
         stop_min_minutes,
         tuple(sorted(seen_keys)),
-        tuple(SAMPLE_PLACE_NAMES.items()) if st.session_state["active_source"] == "sample" else (),
     )
     if existing is not None and existing.job_key == job_key:
         return existing, None
