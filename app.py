@@ -331,7 +331,7 @@ def rainfall(lat,lon,start,end):
 
 def weather_panel(frame):
     with st.expander("비가 온 날은 더 오래 걸렸을까?"):
-        st.caption("출발 지역의 일 강수량 기준 · [Open-Meteo](https://open-meteo.com/) · CC BY 4.0 · 샘플은 가상 이동이라 실제 날씨와의 관계를 해석하기 어려워요.")
+        st.caption("출발 지역의 일 강수량 기준 · [Open-Meteo](https://open-meteo.com/) · CC BY 4.0")
         if not st.checkbox("출발지 평균 좌표(소수점 한 자리)와 기간을 Open-Meteo로 보내 조회",key="weather-"+dataset_key()):
             return
         if frame["날짜"].nunique()<10:
@@ -378,9 +378,15 @@ def show_trips(trips):
         frame["경로"] = route_labels(frame["path"].tolist(),threshold)
         stats = route_stats(frame)
         stats["가까이 지난 역"] = station_hints(frame)
-        st.dataframe(stats.round(1), hide_index=True)
+        route_dots = ["🟠", "🟢", "🟣", "🟤"]
+        display_stats = stats.round(1).copy()
+        display_stats["경로"] = [
+            f"{route_dots[i % len(route_dots)]} {name}"
+            for i, name in enumerate(display_stats["경로"])
+        ]
+        st.dataframe(display_stats, hide_index=True)
         st.caption(
-            "경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요."
+            "표의 색점은 오른쪽 지도의 경로 색과 같아요. 경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요."
         )
         reliable = stats[stats["횟수"] >= 5]
         if len(reliable) > 1:
@@ -389,12 +395,6 @@ def show_trips(trips):
             st.write(
                 f"5회 이상 이동한 경로 중 중앙값이 가장 짧은 건 {fastest['경로']}({fastest['중앙값(분)']:.1f}분), "
                 f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
-            )
-        with st.expander("경로는 어떻게 구분하나요?"):
-            st.write(
-                f"각 이동을 거리순으로 32개 지점으로 Resampling한 뒤, 대응점 간 RMS 거리를 계산해 그룹 간 평균 거리가 {threshold}m 미만인 가까운 경로부터 묶어요. 교통수단이 달라도 이동 경로가 비슷하면 함께 묶입니다."
-                if is_tech_mode()
-                else f"비슷한 길로 다닌 이동들을 자동으로 같은 경로로 묶어요(평균 거리 {threshold}m 기준). 교통수단이 달라도 이동 경로가 비슷하면 함께 묶일 수 있어요."
             )
         compare_alternative(frame,reliable)
         selection_key = f"route-choice-{dataset_key()}-{origin}-{target}-{threshold}"
@@ -3356,6 +3356,7 @@ def page_credits():
           - **◌ Noise (점선 원)**: 어느 Cluster에도 속하지 않는 이상치 또는 단발성 체류 지점
           - **색 테두리 (Convex Hull)**: 같은 Cluster에 속한 점들을 감싼 볼록 다각형 영역
         - **RMS (Root Mean Square)**: 경로 간 유사도 및 월별 생활 반경 계산에 사용하는 제곱평균제곱근 거리
+        - **경로 구분**: 각 이동을 거리순 32개 지점으로 Resampling한 뒤, 대응점 간 RMS 거리(기본 500m) 기준으로 유사한 경로를 하나로 묶습니다. 교통수단이 달라도 이동 경로가 비슷하면 함께 묶일 수 있습니다.
         - **P90 (90th percentile)**: 과거 이동 시간 분포에서 상위 90% 기준 소요 시간(여유 출발 시각 계산에 활용)
         - **XGBoost**: Microsoft GeoLife 데이터로 학습해 1분 단위 속도·가속도·정지 비율 등으로 이동수단을 예측하는 분류 모델
         - **Reverse Geocoding**: GPS 좌표(위도·경도)를 건물명 또는 도로명 주소로 변환하는 과정(카카오맵 로컬 API 사용)

@@ -792,3 +792,13 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 사이드바에서 `샘플 장소명 자동 조회` 토글(항상 기본 켜짐 유지), `전문 용어 보기` 토글, `현재 기록 · 샘플 · 3개월 샘플 기록 (9~11월)` 캡션을 모두 제거했다.
 - 메인 화면 전체에서 전문 용어를 배제(`is_tech_mode() -> False`)하고, `DBSCAN`, `Core/Border/Noise`, `Convex Hull`, `RMS`, `P90`, `XGBoost`, `Reverse Geocoding` 등 기술 용어 설명을 `ℹ️ 출처 및 안내` 페이지에만 모았다.
 - `test_finn.py` 업데이트, 보고서 노트북 동기화, 21개 단위 테스트 및 7개 페이지 `AppTest` 통과를 확인했다.
+
+- `REQ-2026-12-13-133` (2026-12-13 KST):
+  - 요청: `이동 경로 비교` 표의 `경로 1, 2, 3, 4`에 지도 색상을 함께 표시하고, `경로는 어떻게 구분하나요?` 안내를 `출처 및 안내`로 이동하며, 실제 비가 온 날에 맞게 3개월 샘플의 이동 소요 시간을 조정해 시연 가능하게 수정.
+  - 반영:
+    - `app.py` `show_trips()`에서 경로 요약 표 표시용 복사본(`display_stats`)의 `경로` 열에 지도 팔레트(`palette`)와 동일한 색점(`🟠`, `🟢`, `🟣`, `🟤`)을 붙여 `🟠 경로 1` 형식으로 표시하고 안내 캡션 추가.
+    - `show_trips()`의 `경로는 어떻게 구분하나요?` expander를 제거하고 `page_credits()`(`ℹ️ 출처 및 안내`)의 `분석 알고리즘 및 기술 용어 안내`로 이동.
+    - `weather_panel()` 캡션에서 가상 이동 관련 문구를 제거하고 Open-Meteo 출처만 간결히 유지.
+    - `sample_data/finn.zip` 및 `resources.py`(`RESOURCES["finn.zip"]`)에서 Open-Meteo 기준 2026년 9~11월 서울 강수일(1mm 이상 17일)의 이동 구간 간격을 1.22배로 조정(일별 타임스탬프 단조 증가 및 00:00:00~23:59:59 KST 유지).
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb`의 `app.py`/`resources.py` 셀 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), Open-Meteo 실데이터 기준 대표 통학 구간 강수일 5일 중앙값 `66.0분` vs 비강수일 27일 중앙값 `56.8분` (`+9.2분` 차이 확인), `AppTest` (`page_commute`, `page_credits` 예외 0건).
