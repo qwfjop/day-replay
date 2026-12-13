@@ -2590,17 +2590,8 @@ def show_cluster_map(points, height=780):
     focus_df = frame[frame["cluster"] >= 0]
     if focus_df.empty:
         focus_df = frame
-    if len(focus_df) >= 10:
-        lo_lon, hi_lon = focus_df["lon"].quantile([0.05, 0.95])
-        lo_lat, hi_lat = focus_df["lat"].quantile([0.05, 0.95])
-        trimmed = focus_df[
-            (focus_df["lon"] >= lo_lon) & (focus_df["lon"] <= hi_lon)
-            & (focus_df["lat"] >= lo_lat) & (focus_df["lat"] <= hi_lat)
-        ]
-        if not trimmed.empty:
-            focus_df = trimmed
     view = pdk.data_utils.compute_view(focus_df[["lon", "lat"]].to_numpy(), view_proportion=0.88)
-    view.zoom = min(15.5, view.zoom + 1.2)
+    view.zoom = min(view.zoom, 15.5)
     st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=height)
 
 
@@ -2863,7 +2854,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             distance_col, points_col = st.columns(2)
             with distance_col:
                 radius = st.slider(
-                    "이웃 거리 (m)", 25, 2000, PLACE_CLUSTER_RADIUS_M, step=25, disabled=method == "HDBSCAN",
+                    "이웃 거리 (m)", 100, 5000, 2000, step=100, disabled=method == "HDBSCAN",
                     help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
                 )
             with points_col:
