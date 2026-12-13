@@ -573,7 +573,46 @@ def weather_panel(frame, fallback_frame=None):
             return
         if used_fallback:
             st.caption("선택한 경로의 강수일 수가 적어 이 구간 전체 기준으로 비교했어요.")
-        st.write(f"일별 소요 시간 중앙값 · 1mm 이상 {len(wet)}일 {wet.median():.1f}분 · 1mm 미만 {len(dry)}일 {dry.median():.1f}분")
+        wet_med = float(wet.median())
+        dry_med = float(dry.median())
+        diff = wet_med - dry_med
+        if diff > 0.5:
+            st.write(f"비가 온 날({len(wet)}일, 중앙값 {wet_med:.1f}분)은 비가 안 온 날({len(dry)}일, {dry_med:.1f}분)보다 약 {diff:.1f}분 더 오래 걸렸어요.")
+        elif diff < -0.5:
+            st.write(f"비가 온 날({len(wet)}일, 중앙값 {wet_med:.1f}분)이 비가 안 온 날({len(dry)}일, {dry_med:.1f}분)보다 약 {abs(diff):.1f}분 더 짧았어요.")
+        else:
+            st.write(f"비가 온 날({len(wet)}일, 중앙값 {wet_med:.1f}분)과 비가 안 온 날({len(dry)}일, {dry_med:.1f}분)의 소요 시간이 거의 비슷했어요.")
+        c1, c2, c3 = st.columns(3)
+        c1.metric(f"비 온 날 ({len(wet)}일)", f"{wet_med:.1f}분")
+        c2.metric(f"비 안 온 날 ({len(dry)}일)", f"{dry_med:.1f}분")
+        c3.metric("소요 시간 차이", f"{diff:+.1f}분")
+        chart_df = pd.DataFrame(
+            [
+                {"구분": "비 온 날 (1mm 이상)", "중앙값(분)": round(wet_med, 1), "표시": f"{wet_med:.1f}분"},
+                {"구분": "비 안 온 날 (1mm 미만)", "중앙값(분)": round(dry_med, 1), "표시": f"{dry_med:.1f}분"},
+            ]
+        )
+        max_val = max(wet_med, dry_med) * 1.18
+        base = alt.Chart(chart_df).encode(
+            y=alt.Y("구분:N", sort=["비 온 날 (1mm 이상)", "비 안 온 날 (1mm 미만)"], title=None),
+            x=alt.X("중앙값(분):Q", title="일별 소요 시간 중앙값 (분)", scale=alt.Scale(domain=[0, max_val])),
+        )
+        bars = base.mark_bar(cornerRadiusEnd=6, size=26).encode(
+            color=alt.Color(
+                "구분:N",
+                scale=alt.Scale(
+                    domain=["비 온 날 (1mm 이상)", "비 안 온 날 (1mm 미만)"],
+                    range=["#3B82F6", "#94A3B8"],
+                ),
+                legend=None,
+            ),
+            tooltip=["구분:N", alt.Tooltip("중앙값(분):Q", format=".1f", title="중앙값(분)")],
+        )
+        labels = base.mark_text(align="left", baseline="middle", dx=6, fontWeight="bold").encode(
+            text="표시:N",
+        )
+        st.altair_chart((bars + labels).properties(height=130), use_container_width=True)
+        st.caption("하루 강수량 1mm 이상을 비 온 날로 구분해요.")
 
 
 ROUTE_PALETTE = [
@@ -849,8 +888,6 @@ def show_trips(trips):
     compare_alternative(pair_frame, reliable)
     departure_plan(frame, minutes)
     weather_panel(frame, pair_frame)
-    st.bar_chart(frame["출발"].str[:2].value_counts().sort_index(), x_label="출발 시각", y_label="횟수")
-    st.dataframe(frame.drop(columns=["path", "출발지", "도착지"]).round(1), hide_index=True)
 
 
 def show_budget(budgets):
