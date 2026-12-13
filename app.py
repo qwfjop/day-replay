@@ -2357,25 +2357,23 @@ def page_home():
     st.markdown("### 주요 기능")
     col1, col2 = st.columns(2)
     with col1:
-        st.markdown("**📊 생활 패턴**")
-        st.write("기간별 이동 요약, 월별 생활 반경, 요일별 자주 가는 장소 패턴을 한눈에 보여 줍니다.")
         st.markdown("**🗺️ 지도와 타임라인**")
-        st.write("세로 시간축을 움직이며 하루 이동 경로와 예측된 이동수단, 영역 검색, 기록 내보내기(Markdown·CSV·GPX)를 함께 확인합니다.")
+        st.write("세로 시간축을 움직이며 하루 이동 경로와 예측된 이동수단, 전체 요약, 영역 검색, 기록 내보내기(Markdown·CSV·GPX)를 함께 확인합니다.")
         st.markdown("**🏆 방문 장소**")
         st.write("자주 머문 곳을 범위별로 묶어 지도에서 확인하고, 장소를 클릭해 최근 방문 날짜와 체류 내역을 살펴봅니다.")
-    with col2:
         st.markdown("**🚇 이동 경로 비교**")
-        st.write("같은 출발지·목적지 사이를 오간 경로별 소요 시간을 비교하고, 대체 경로 절약 시간과 추천 출발 시각을 계산합니다.")
+        st.write("같은 출발지·목적지 사이를 오간 경로별 소요 시간을 비교하고, 비교 경로 시간 차이와 추천 출발 시각을 계산합니다.")
+    with col2:
         st.markdown("**⏱️ 시간 분석**")
-        st.write("요일·시간대별 체류/이동 시간표와 일별·주별·월별 시간 사용 비율을 분석합니다.")
+        st.write("요일·시간대별 주요 장소 생활 패턴과 일별·주별·월별 시간 사용 비율을 분석합니다.")
         st.markdown("**ℹ️ 출처 및 안내**")
-        st.write("사용된 지도 타일, 장소명 조회 API, 공개 데이터 출처와 개인정보 처리 기준을 확인할 수 있습니다.")
+        st.write("사용된 지도 타일, 장소명 조회 API, 분석 알고리즘과 개인정보 처리 기준을 확인할 수 있습니다.")
 
     st.markdown("### 사용 방법")
     st.markdown(
         """
         1. 위에서 **샘플 기록**을 선택하거나 GPX·Google 타임라인 JSON을 올리세요.
-        2. 왼쪽 메뉴에서 **생활 패턴**, **이동 경로 비교**, **시간 분석** 등을 골라 보세요.
+        2. 왼쪽 메뉴에서 **지도와 타임라인**, **방문 장소**, **이동 경로 비교**, **시간 분석** 등을 골라 보세요.
         3. 화면 상단에서 **날짜**와 **최소 체류 시간**을 조정하고 결과를 살펴보세요.
         """
     )
@@ -2894,6 +2892,41 @@ def _render_live_timeline_map(route_days, day, day_segments, stats, job, disable
         st.rerun()
 
 
+def _render_timeline_highlights(route_days, stop_min_minutes, places_map):
+    radius, min_points, method = _get_cluster_settings()
+    visits = defaultdict(list)
+    rows, _ = aggregate_place_visits(
+        route_days, stop_min_minutes, places_map,
+        cluster_radius_m=radius, cluster_min_points=min_points, method=method, visits=visits,
+    )
+    if not rows:
+        return
+    names = {r["_key"]: r["장소명"] for r in rows}
+    _, budgets = summarize(route_days, visits, names, 20, [])
+    lines = []
+    longest = max(rows, key=lambda r: r["총 체류 시간 (분)"])
+    lines.append(
+        f"가장 자주 간 곳은 **{rows[0]['장소명']}** ({rows[0]['방문 횟수']}회), "
+        f"가장 오래 머문 곳은 **{longest['장소명']}** ({longest['총 체류 시간 (분)']/60:.1f}시간)이에요."
+    )
+    if budgets:
+        data = pd.DataFrame(budgets).set_index("날짜")
+        useful = data[data["기록 부족"] <= 720]
+        weekdays = useful.groupby(pd.DatetimeIndex(useful.index).weekday)["이동 추정"].agg(
+            ["median", "size"]
+        )
+        weekdays = weekdays[weekdays["size"] >= 3]
+        if len(weekdays) > 1:
+            k = weekdays["median"].idxmax()
+            lines.append(
+                f"이동 시간이 가장 긴 요일은 {'월화수목금토일'[k]}요일이에요. "
+                f"{int(weekdays.loc[k, 'size'])}일 기준 중앙값은 {weekdays.loc[k, 'median']:.0f}분이에요."
+            )
+    with st.container(border=True):
+        for line in lines:
+            st.write(line)
+
+
 def page_map_timeline():
     ensure_data_loaded()
     segments = st.session_state["active_segments"]
@@ -2952,6 +2985,7 @@ def page_map_timeline():
         )
 
     job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, priority_day=day)
+    _render_timeline_highlights(route_days, stop_min_minutes, dict(job.results) if job is not None else {})
 
     if "clear_timeline_selection" in st.session_state:
         cleared_day = st.session_state.pop("clear_timeline_selection")
@@ -3812,7 +3846,7 @@ def main():
     st.set_page_config(page_title="Day Replay — 위치 기록 탐색기", layout="wide")
     ensure_data_loaded()
 
-    overview_page = st.Page(page_overview, title="생활 패턴", icon="📊")
+    timeline_page = st.Page(page_map_timeline, title="지도와 타임라인", icon="🗺️")
     commute_page = st.Page(page_commute,title="이동 경로 비교",icon="🚇")
     time_page = st.Page(page_budget,title="시간 분석",icon="⏱️")
     credits_page = st.Page(page_credits, title="출처 및 안내", icon="ℹ️")
@@ -3824,8 +3858,7 @@ def main():
                 st.Page(page_home, title="홈", icon="🏠", default=True),
             ],
             "분석": [
-                overview_page,
-                st.Page(page_map_timeline, title="지도와 타임라인", icon="🗺️"),
+                timeline_page,
                 st.Page(
                     page_visited_places,
                     title="방문 장소",
@@ -3841,7 +3874,7 @@ def main():
     if st.session_state.pop("open_analysis", False):
         st.session_state.update(cluster_method="DBSCAN", cluster_radius_m=800, cluster_min_points=15, stop_min_minutes=10)
         st.session_state.pop("home_source", None)
-        st.switch_page(overview_page)
+        st.switch_page(timeline_page)
     if st.session_state.pop("open_demo",False):
         st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=800,cluster_min_points=15,stop_min_minutes=10)
         st.session_state.pop("home_source",None)
