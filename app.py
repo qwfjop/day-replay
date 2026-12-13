@@ -3246,7 +3246,7 @@ def _render_visited_places_summary(rows, unresolved_count):
 
 def _get_cluster_settings():
     method = st.session_state.setdefault("cluster_method", "DBSCAN")
-    radius = st.session_state.setdefault("cluster_radius_m", 2000)
+    radius = st.session_state.setdefault("cluster_radius_m", 800)
     min_points = st.session_state.setdefault("cluster_min_points", 15)
     return radius, min_points, method
 
@@ -3326,7 +3326,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             )
             st.session_state["stop_min_minutes"] = stop_min_minutes
         with st.container(border=True):
-            presets = {"건물별": (25, 3), "주변 장소별": (100, 15), "생활권별": (2000, 15)}
+            presets = {"건물별": (25, 3), "주변 장소별": (100, 15), "동네별": (800, 15)}
             default_scale = next(
                 (name for name, settings in presets.items()
                  if settings == (saved_radius, saved_min_points)),
@@ -3338,8 +3338,8 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             )
             if preset == "직접 설정":
                 if "custom_cluster_radius" not in st.session_state:
-                    st.session_state["custom_cluster_radius"] = saved_radius
-                    st.session_state["custom_cluster_points"] = saved_min_points
+                    st.session_state["custom_cluster_radius"] = 800
+                    st.session_state["custom_cluster_points"] = 15
                 distance_col, points_col = st.columns(2)
                 radius = distance_col.slider(
                     "이웃 거리 (m)" if tech else "같은 장소로 묶을 거리 (m)",
@@ -3628,7 +3628,7 @@ def main():
         }
     )
     if st.session_state.pop("open_demo",False):
-        st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=2000,cluster_min_points=15,stop_min_minutes=10)
+        st.session_state.update(cluster_method="DBSCAN",cluster_radius_m=800,cluster_min_points=15,stop_min_minutes=10)
         st.session_state.pop("home_source",None)
         st.switch_page(commute_page)
     st.session_state.setdefault("sample_lookup", True)

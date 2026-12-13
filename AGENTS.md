@@ -873,3 +873,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: 특정 경로가 선택되지 않았을 때 `선택한 구간(52회)에서 총 50.8시간을 보냈어요.` 문구가 어색하므로 자연스럽게 수정.
   - 반영: `app.py` `show_trips()`에서 전체 보기일 때는 `{출발지} → {도착지} 전체 이동({n}회)에서 총 {h}시간을 보냈어요.`, 특정 경로 선택 시에는 `{경로명}({n}회)에서 총 {h}시간을 보냈어요.`로 표시, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건.
+
+- `REQ-2026-12-13-143` (2026-12-13 KST):
+  - 요청: `방문 장소`의 `생활권별` 명칭을 `동네별`로 바꾸고 기본 클러스터링 기준과 `직접 설정` 기본값을 모두 `800m`, 최소 `15`개로 변경.
+  - 반영: `app.py`에서 `생활권별` → `동네별 (800, 15)`, `_get_cluster_settings()`·`open_demo`·`직접 설정` 기본값을 모두 `800m`, `15`개로 통일, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_visited_places` 예외 0건 및 기본값(`800m`, `15`개) 확인.
