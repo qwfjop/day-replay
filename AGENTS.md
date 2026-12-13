@@ -802,3 +802,12 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - `sample_data/finn.zip` 및 `resources.py`(`RESOURCES["finn.zip"]`)에서 Open-Meteo 기준 2026년 9~11월 서울 강수일(1mm 이상 17일)의 이동 구간 간격을 1.22배로 조정(일별 타임스탬프 단조 증가 및 00:00:00~23:59:59 KST 유지).
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb`의 `app.py`/`resources.py` 셀 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), Open-Meteo 실데이터 기준 대표 통학 구간 강수일 5일 중앙값 `66.0분` vs 비강수일 27일 중앙값 `56.8분` (`+9.2분` 차이 확인), `AppTest` (`page_commute`, `page_credits` 예외 0건).
+
+- `REQ-2026-12-13-134` (2026-12-13 KST):
+  - 요청: `이동 경로 비교` 표의 색 표시를 이모지가 아닌 지도 RGB와 정확히 일치하는 원형 도형으로 바꾸고, 데이터가 충분한 구간만 비교(현 샘플 기준 집↔서울대, 집↔DDP만 노출).
+  - 반영:
+    - `app.py`에 6색 `ROUTE_PALETTE`와 `MIN_COMPARABLE_TRIPS = 10`, 표준 라이브러리(`struct`, `zlib`, `base64`) 기반 안티앨리어싱 32×32 RGBA 원형 PNG data URI 헬퍼 `_route_dot_uri()` 추가.
+    - `show_trips()`에서 `(출발지, 도착지)`별 10회 이상 반복 구간만 필터링(10회 이상 구간이 없는 짧은 업로드 기록은 전체 구간 fallback + 안내 문구).
+    - `show_trips()` 표 맨 앞에 `색` 열을 추가해 `st.column_config.ImageColumn("색", width="small")`로 지도 경로선과 동일한 RGB 원형 도형 표시, 지도 `PathLayer`도 동일 `ROUTE_PALETTE` 공유.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), 6색 PNG 픽셀 RGB 일치 확인, 3개월 샘플 10회 이상 필터 결과 4개 구간(54·52·24·22회) 확인, `AppTest` `page_commute` 예외 0건.

@@ -14,6 +14,7 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
 from urllib.error import HTTPError
@@ -21,6 +22,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree.ElementTree import ParseError
 from zipfile import ZipFile
+import zlib
 from random import Random
 from zoneinfo import ZoneInfo
 
@@ -352,14 +354,66 @@ def weather_panel(frame):
         st.write(f"일별 소요 시간 중앙값 · 1mm 이상 {len(wet)}일 {wet.median():.1f}분 · 1mm 미만 {len(dry)}일 {dry.median():.1f}분")
 
 
+ROUTE_PALETTE = [
+    [236, 127, 36],
+    [0, 151, 135],
+    [169, 93, 195],
+    [165, 95, 60],
+    [214, 79, 114],
+    [180, 148, 32],
+]
+MIN_COMPARABLE_TRIPS = 10
+
+
+@lru_cache(maxsize=32)
+def _route_dot_uri(rgb: tuple[int, int, int], size: int = 32) -> str:
+    r, g, b = rgb
+    cx = (size - 1) / 2.0
+    cy = (size - 1) / 2.0
+    radius = size * 0.34
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        dy = y - cy
+        for x in range(size):
+            dist = math.hypot(x - cx, dy)
+            alpha = int(round(max(0.0, min(1.0, radius + 0.5 - dist)) * 255))
+            row.extend((r, g, b, alpha))
+        rows.append(bytes(row))
+    raw = b"".join(rows)
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack("!I", len(data))
+            + tag
+            + data
+            + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(raw, 9))
+        + _chunk(b"IEND", b"")
+    )
+    return "data:image/png;base64," + b64encode(png).decode("ascii")
+
+
 def show_trips(trips):
     st.caption(
-        "경유지 연결을 켜면 20분 이상 머문 곳끼리 비교해요. 같은 날 기록 중 10분 넘게 끊긴 이동은 제외했어요."
+        f"{MIN_COMPARABLE_TRIPS}회 이상 반복된 이동 구간만 비교해요. 경유지 연결을 켜면 20분 이상 머문 곳끼리 비교하며, 같은 날 기록 중 10분 넘게 끊긴 이동은 제외했어요."
     )
     if not trips:
         st.info("비교할 이동이 없어요. 체류 시간이나 군집 범위를 조절해 보세요.")
         return
     frame = pd.DataFrame(trips)
+    pair_counts = frame.groupby(["출발지", "도착지"])["소요 시간(분)"].transform("size")
+    sufficient = frame[pair_counts >= MIN_COMPARABLE_TRIPS]
+    if len(sufficient):
+        frame = sufficient.reset_index(drop=True)
+    else:
+        st.info(f"{MIN_COMPARABLE_TRIPS}회 이상 반복된 이동 구간이 없어 전체 이동 구간을 보여줘요.")
     # Lead with a frequent morning trip so transfers can be compared immediately.
     morning = frame[(frame["출발"] >= "05:00") & (frame["출발"] < "11:00")]
     pairs = (morning if len(morning) else frame).value_counts(["출발지", "도착지"])
@@ -378,13 +432,20 @@ def show_trips(trips):
         frame["경로"] = route_labels(frame["path"].tolist(),threshold)
         stats = route_stats(frame)
         stats["가까이 지난 역"] = station_hints(frame)
-        route_dots = ["🟠", "🟢", "🟣", "🟤"]
         display_stats = stats.round(1).copy()
-        display_stats["경로"] = [
-            f"{route_dots[i % len(route_dots)]} {name}"
-            for i, name in enumerate(display_stats["경로"])
-        ]
-        st.dataframe(display_stats, hide_index=True)
+        display_stats.insert(
+            0,
+            "색",
+            [
+                _route_dot_uri(tuple(ROUTE_PALETTE[i % len(ROUTE_PALETTE)]))
+                for i in range(len(display_stats))
+            ],
+        )
+        st.dataframe(
+            display_stats,
+            hide_index=True,
+            column_config={"색": st.column_config.ImageColumn("색", width="small")},
+        )
         st.caption(
             "표의 색점은 오른쪽 지도의 경로 색과 같아요. 경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요."
         )
@@ -421,8 +482,10 @@ def show_trips(trips):
     with right_col:
         st.subheader("이동 경로 지도")
         paths = frame["path"].tolist()
-        palette = [[236, 127, 36], [0, 151, 135], [169, 93, 195], [165, 95, 60]]
-        colors = {name: palette[i % len(palette)] for i, name in enumerate(stats["경로"])}
+        colors = {
+            name: ROUTE_PALETTE[i % len(ROUTE_PALETTE)]
+            for i, name in enumerate(stats["경로"])
+        }
         layers = [
             pdk.Layer(
                 "PathLayer",
