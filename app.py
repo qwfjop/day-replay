@@ -1421,7 +1421,10 @@ PLACE_CLUSTER_RADIUS_M = 100
 PLACE_CLUSTER_MIN_POINTS = 3
 
 
-def aggregate_place_visits(route_days, stop_min_minutes, place_map, *, cluster_points=None):
+def aggregate_place_visits(
+    route_days, stop_min_minutes, place_map, *, cluster_points=None,
+    cluster_radius_m=PLACE_CLUSTER_RADIUS_M, cluster_min_points=PLACE_CLUSTER_MIN_POINTS,
+):
     visits_to_group = []
     unresolved_count = 0
     reported_visits = set()
@@ -1445,8 +1448,8 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map, *, cluster_p
     coordinates = sorted({coord_key(stop.coordinate) for _, stop, _, _ in visits_to_group})
     radians = [(math.radians(lat), math.radians(lon)) for lat, lon in coordinates]
     clustering = DBSCAN(
-        eps=PLACE_CLUSTER_RADIUS_M / EARTH_RADIUS_M,
-        min_samples=PLACE_CLUSTER_MIN_POINTS,
+        eps=cluster_radius_m / EARTH_RADIUS_M,
+        min_samples=cluster_min_points,
         metric="haversine",
         algorithm="ball_tree",
     ).fit(radians)
@@ -1487,7 +1490,7 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map, *, cluster_p
         name_counts = entry["이름별 방문"]
         representative_name = min(name_counts, key=lambda name: (-name_counts[name], name))
         region_counts = entry["지역별 횟수"]
-        region = min(region_counts, key=lambda name: (-region_counts[name], name), default="")
+        regions = sorted(region_counts, key=lambda name: (-region_counts[name], name))
         total_min = round(entry["총 체류 초"] / 60.0, 1)
         visits = entry["방문 횟수"]
         days_set = entry["방문 날짜"]
@@ -1499,7 +1502,7 @@ def aggregate_place_visits(route_days, stop_min_minutes, place_map, *, cluster_p
         rows.append(
             {
                 "장소명": representative_name,
-                "지역": region,
+                "지역": regions,
                 "방문 횟수": visits,
                 "체류 좌표 수": len({coord_key(coord) for coord in coords}),
                 "총 체류 시간 (분)": total_min,
@@ -1738,10 +1741,11 @@ def render_motion(stats):
         )
 
 
-def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg):
+def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings):
+    radius, min_points = cluster_settings
     st.caption(
-        f"DBSCAN으로 서로 {PLACE_CLUSTER_RADIUS_M}m 안에서 이어지는 점들을 한 장소로 묶어요. "
-        f"자기 자신까지 세어 주변에 점이 {PLACE_CLUSTER_MIN_POINTS}개 이상이면 핵심점이에요."
+        f"DBSCAN으로 서로 {radius}m 안에서 이어지는 점들을 한 장소로 묶어요. "
+        f"자기 자신까지 세어 주변에 점이 {min_points}개 이상이면 핵심점이에요."
     )
     if disabled_msg:
         st.info(disabled_msg)
@@ -1761,7 +1765,8 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
 
     cluster_points = []
     rows, unresolved_count = aggregate_place_visits(
-        route_days, stop_min_minutes, results, cluster_points=cluster_points
+        route_days, stop_min_minutes, results, cluster_points=cluster_points,
+        cluster_radius_m=radius, cluster_min_points=min_points
     )
     if not rows:
         st.info("조회된 장소명이 없습니다.")
@@ -1781,7 +1786,9 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
         with st.container(border=True):
             st.text(row["장소명"])
             if row["지역"]:
-                st.caption(row["지역"])
+                regions = " · ".join(row["지역"])
+                label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
+                st.caption(f"{label} · {regions}")
             st.write(
                 f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
                 f"체류 좌표 {row['체류 좌표 수']}개"
@@ -1835,8 +1842,8 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
 
 
 @st.fragment(run_every=1.5)
-def _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg):
-    done = _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
+def _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg, cluster_settings):
+    done = _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
     if done:
         st.rerun()
 
@@ -1847,11 +1854,24 @@ def page_visited_places():
     if route_days is None:
         return
     stop_min_minutes = params
+    with st.expander("DBSCAN 설정", expanded=True):
+        distance_col, points_col = st.columns(2)
+        with distance_col:
+            radius = st.slider(
+                "이웃 거리 (m)", 25, 2000, PLACE_CLUSTER_RADIUS_M, step=25,
+                help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
+            )
+        with points_col:
+            min_points = st.slider(
+                "최소 점 수", 2, 15, PLACE_CLUSTER_MIN_POINTS,
+                help="핵심점이 되기 위해 이웃 거리 안에 있어야 하는 점 수예요. 자기 자신도 포함해요.",
+            )
+    cluster_settings = (radius, min_points)
     job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes)
     if job is not None and not job.done:
-        _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg)
+        _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
     else:
-        _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg)
+        _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
 
 
 def show_bar_chart(data, category, value, height):
