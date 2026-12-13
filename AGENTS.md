@@ -766,3 +766,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 
 ### REQ-2026-12-13-127 — Google 타임라인 내보내기 가이드 고해상도 이미지 교체
 - 새로 업로드한 5단계 고해상도 스크린샷을 1→5 순서로 가로 병합(`2408×1024`)해 `assets/google_timeline_export.jpg` 및 `resources.py`에 교체 반영하고, 보고서 노트북(`Day_Replay_보고서_초안.ipynb`, `유종혁_202691750_Day_Replay.ipynb`)의 `resources.py` 셀도 동기화했다.
+
+### REQ-2026-12-13-128 — 내보내기 가이드 고해상도 개별 그리드·기본 접힘 및 홈 정리
+- 5장을 가로 1장으로 합쳤을 때 화면 폭에 맞춰 각 단계가 ~180px로 축소되던 해상도 문제를 해결하기 위해, 5장 원본을 개별 파일(`assets/google_timeline_step1..5.jpg`)로 분리해 `resources.py`에 내장하고 2행 3열 그리드로 표시했다(클릭 시 전체화면 확대 가능).
+- `Google 지도 타임라인 내보내기 방법` expander를 기본 접힘(`expanded=False`)으로 변경하고, 파일을 업로드한 상태(`active_source != "sample"`)에서는 `"3개월 샘플로 통학 경로 비교하기"` 버튼을 숨겼다.
+- `분석 기준과 개인정보 처리`에서 `"위치 기록이 드물어 예측할 수 없는 구글 경로는 구글이 기록한 이동수단을 보입니다."` 문구를 제거하고 보고서 노트북과 동기화했다.

@@ -1938,18 +1938,23 @@ def page_home():
                     st.session_state["active_errors"] = errors
                     clear_date_selection()
                     st.rerun()
-            with st.expander("📱 Google 지도 타임라인 내보내기 방법 (OwnTracks 등 서드파티 앱 지원)", expanded=True):
-                st.image(asset("google_timeline_export.jpg"), width="stretch")
-                st.markdown(
-                    """
-                    1. Google 지도 앱 우측 상단의 **프로필 사진**을 누릅니다.
-                    2. 메뉴에서 **Your timeline(내 타임라인)**을 선택합니다.
-                    3. 타임라인 화면 우측 상단의 **`⋯` 버튼**을 누릅니다.
-                    4. **Location and privacy settings(위치 및 개인정보 설정)**로 들어갑니다.
-                    5. **Export Timeline data(타임라인 데이터 내보내기)**를 눌러 JSON 파일을 저장한 뒤 위에 올려 주세요.
-                    - Google 지도 외에도 **OwnTracks** 등 서드파티 위치 기록 앱에서 내보낸 **GPX 파일**을 그대로 사용할 수 있습니다.
-                    """
-                )
+            with st.expander("📱 Google 지도 타임라인 내보내기 방법 (OwnTracks 등 서드파티 앱 지원)", expanded=False):
+                step_guides = [
+                    ("google_timeline_step1.jpg", "1. Google 지도 앱 우측 상단 프로필 사진 클릭"),
+                    ("google_timeline_step2.jpg", "2. 메뉴에서 Your timeline(내 타임라인) 선택"),
+                    ("google_timeline_step3.jpg", "3. 우측 상단 ⋯ 메뉴 클릭"),
+                    ("google_timeline_step4.jpg", "4. Location and privacy settings 선택"),
+                    ("google_timeline_step5.jpg", "5. Export Timeline data로 JSON 저장 (Timeline on/off 가능)"),
+                ]
+                row1 = st.columns(3)
+                for col, (img_name, caption) in zip(row1, step_guides[:3]):
+                    with col:
+                        st.image(asset(img_name), caption=caption, width="stretch")
+                row2 = st.columns(3)
+                for col, (img_name, caption) in zip(row2, step_guides[3:]):
+                    with col:
+                        st.image(asset(img_name), caption=caption, width="stretch")
+                st.caption("Google 지도 외에도 **OwnTracks** 등 서드파티 위치 기록 앱에서 내보낸 **GPX 파일**을 그대로 사용할 수 있습니다.")
             st.button("샘플 기록으로 돌아가기", on_click=return_to_sample)
 
         segs = st.session_state["active_segments"]
@@ -1957,10 +1962,11 @@ def page_home():
         n_points = sum(len(s) for s in segs)
         st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록 {n_points:,}개")
 
-    if st.button("3개월 샘플로 통학 경로 비교하기", type="primary"):
-        activate_sample("finn")
-        st.session_state["open_demo"] = True
-        st.rerun()
+    if st.session_state["active_source"] == "sample":
+        if st.button("3개월 샘플로 통학 경로 비교하기", type="primary"):
+            activate_sample("finn")
+            st.session_state["open_demo"] = True
+            st.rerun()
     st.markdown("### 주요 기능")
     col1, col2 = st.columns(2)
     with col1:
@@ -1991,7 +1997,7 @@ def page_home():
         st.markdown(
             """
             - **체류 지점**은 Google 타임라인의 방문 기록과 GPX에서 추정한 체류를 포함합니다. GPX는 연속된 위치가 **30 m** 이내에서 설정한 시간 이상 이어지면 체류로 표시합니다.
-            - **이동수단**은 AI가 예측합니다. 경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화로 도보, 달리기, 자전거, 자동차, 버스, 지하철, 기차 중 하나를 고릅니다. 체류 시간은 빼고, 3분보다 짧게 바뀐 예측은 앞 구간에 합칩니다. 위치 기록이 드물어 예측할 수 없는 구글 경로는 구글이 기록한 이동수단을 보입니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
+            - **이동수단**은 AI가 예측합니다. 경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화로 도보, 달리기, 자전거, 자동차, 버스, 지하철, 기차 중 하나를 고릅니다. 체류 시간은 빼고, 3분보다 짧게 바뀐 예측은 앞 구간에 합칩니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
             - **개인정보 처리** 시 업로드 파일은 세션의 임시 메모리에서 처리하며, 앱은 파일을 디스크나 로그에 남기지 않습니다.
             """
         )
