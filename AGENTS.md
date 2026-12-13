@@ -964,3 +964,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
   - 요청: `다른 경로를 탔다면?`에서 `대체 경로`를 `비교 경로`로 바꾸고 `기존 경로`·`비교 경로` 모두 숫자 순서(`경로 1`, `경로 2`, `경로 3`, …)로 정렬.
   - 반영: `app.py` `compare_alternative()` 옵션 숫자순 정렬 및 `비교 경로` 라벨 적용, 보고서 노트북 2종 Cell 17 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건.
+
+- `REQ-2026-12-13-155` (2026-12-13 KST):
+  - 요청: `다른 경로를 탔다면?`에서 `21회 예상 절약 시간` 대신 `1회당 평균 절약/추가 시간`을 표시하고, `도착 목표`를 `다른 경로를 탔다면?`과 동일한 제목 스타일로 맞추며, `추천 출발 시각`을 강의 교안(`EC_chapter11.html`)의 `scikit-learn` `Ridge` 회귀로 시간대·출퇴근 혼잡도·요일을 반영해 예측하도록 고도화.
+  - 반영:
+    - `app.py` `compare_alternative()`에서 첫 번째 지표를 `1회당 평균 {절약/추가} 시간`(`{per_trip:.1f}분`)으로 교체(`30일 환산`, `1년 환산` 유지).
+    - `departure_plan()`에 `st.subheader("도착 목표")`와 카드 컨테이너를 적용하고, `sklearn.linear_model.Ridge(alpha=1.0)`에 `sin/cos(시간)`, 출퇴근 혼잡 시간대, 주말 여부 특성을 학습해 목표 시각별 예상 소요 시간과 잔차 분위수 여유분을 반영한 추천 출발 시각 계산.
+    - `page_credits()`에 `Ridge 회귀 (scikit-learn)` 설명 추가, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 새 지표(`1회당 평균 절약 시간`, `추천 출발 시각`, `예상 소요 시간`) 확인.

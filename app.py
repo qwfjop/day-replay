@@ -282,13 +282,14 @@ def compare_alternative(frame, reliable):
         days = (max(frame["날짜"]) - min(frame["날짜"])).days + 1
         total = delta.sum()
         direction = "절약" if total >= 0 else "추가"
+        per_trip = abs(total) / len(sample)
         if days >= 28:
             m1, m2, m3 = st.columns(3)
-            m1.metric(f"{len(sample)}회 예상 {direction} 시간", duration_text(abs(total)))
+            m1.metric(f"1회당 평균 {direction} 시간", f"{per_trip:.1f}분")
             m2.metric("30일 환산", f"{duration_text(abs(total) * 30 / days)} {direction}")
             m3.metric("1년 환산", f"{duration_text(abs(total) * 365 / days)} {direction}")
         else:
-            st.metric(f"{len(sample)}회 예상 {direction} 시간", duration_text(abs(total)))
+            st.metric(f"1회당 평균 {direction} 시간", f"{per_trip:.1f}분")
         st.write(
             f"한 번당 차이의 중간 50%는 {delta.quantile(.25):+.1f} ~ {delta.quantile(.75):+.1f}분이에요. 양수는 절약한 시간이에요."
         )
@@ -297,19 +298,59 @@ def compare_alternative(frame, reliable):
         )
 
 
+def _time_features(hour_float, is_weekend):
+    rad = 2.0 * math.pi * hour_float / 24.0
+    is_rush = 1.0 if (not is_weekend and ((7.5 <= hour_float <= 9.5) or (17.5 <= hour_float <= 19.5))) else 0.0
+    return [math.sin(rad), math.cos(rad), is_rush, 1.0 if is_weekend else 0.0]
+
+
 def departure_plan(frame, minutes):
-    if len(frame)<10:
+    st.subheader("도착 목표")
+    if len(frame) < 10:
         st.caption("선택한 경로에 이동 기록이 10개 이상이면 출발 시각을 계산해요.")
         return
-    deadline = st.time_input("도착 목표",value=pd.Timestamp("09:00").time())
-    options = {"평소처럼":.5,"여유 있게":.8,"충분히 여유 있게":.9}
-    choice = st.radio("시간 여유",list(options),index=1,horizontal=True)
-    allowance = math.ceil(minutes.quantile(options[choice]))
-    departure = pd.Timestamp.combine(frame.iloc[0]["날짜"],deadline)-timedelta(minutes=allowance)
-    prefix = "전날 " if departure.date()<frame.iloc[0]["날짜"] else ""
-    st.metric("추천 출발 시각",f"{prefix}{departure:%H:%M}")
-    st.caption(f"과거 소요 시간의 {options[choice]:.0%} 지점 · {allowance}분 안에 도착한 기록 {(minutes<=allowance).sum()}/{len(minutes)}회 ({(minutes<=allowance).mean():.0%}) · 실시간 교통 제외")
-    st.bar_chart(frame["도착"].str[:2].value_counts().sort_index(),x_label="실제 도착 시각",y_label="횟수")
+    from sklearn.linear_model import Ridge
+
+    with st.container(border=True):
+        c1, c2, c3 = st.columns([1.0, 0.9, 1.4])
+        deadline = c1.time_input("목표 도착 시각", value=pd.Timestamp("09:00").time())
+        day_type = (
+            c2.segmented_control(
+                "요일 구분", ["평일", "주말"], default="평일", selection_mode="single", required=True
+            )
+            or "평일"
+        )
+        options = {"평소처럼": 0.5, "여유 있게": 0.8, "충분히 여유 있게": 0.9}
+        choice = (
+            c3.segmented_control(
+                "시간 여유", list(options), default="여유 있게", selection_mode="single", required=True
+            )
+            or "여유 있게"
+        )
+
+        arrival_hours = frame["도착"].map(lambda s: int(s[:2]) + int(s[3:5]) / 60.0)
+        is_weekends = frame["날짜"].map(lambda d: d.weekday() >= 5)
+        X = np.array([_time_features(h, w) for h, w in zip(arrival_hours, is_weekends)], dtype=float)
+        y = minutes.to_numpy(dtype=float)
+
+        model = Ridge(alpha=1.0).fit(X, y)
+        target_hour = deadline.hour + deadline.minute / 60.0
+        pred_min = float(model.predict([_time_features(target_hour, day_type == "주말")])[0])
+        resid = y - model.predict(X)
+        margin = float(np.quantile(resid, options[choice]))
+        lo_bound = max(1, math.floor(float(minutes.min())))
+        hi_bound = max(lo_bound, math.ceil(float(minutes.max()) * 1.15))
+        allowance = int(min(hi_bound, max(lo_bound, math.ceil(pred_min + margin))))
+
+        departure = pd.Timestamp.combine(frame.iloc[0]["날짜"], deadline) - timedelta(minutes=allowance)
+        prefix = "전날 " if departure.date() < frame.iloc[0]["날짜"] else ""
+        m1, m2 = st.columns(2)
+        m1.metric("추천 출발 시각", f"{prefix}{departure:%H:%M}")
+        m2.metric("예상 소요 시간", f"약 {allowance}분")
+        st.caption(
+            f"{day_type} {deadline:%H:%M} 도착 기준 · 과거 이동의 시간대·출퇴근 혼잡도·요일을 반영해 계산했어요 (실시간 교통 제외)."
+        )
+        st.bar_chart(frame["도착"].str[:2].value_counts().sort_index(), x_label="실제 도착 시각", y_label="횟수")
 
 
 def weekly_heatmap(intervals, days, names, rows=None):
@@ -3740,6 +3781,7 @@ def page_credits():
         - **경로 구분**: 각 이동 경로를 거리순으로 보간한 뒤, 출발·도착지 내부 오차(양 끝 8%)를 제외하고 두 경로 선분 사이의 대칭 P75 수직 거리(Cross-Track Distance)와 Complete-Linkage 계층 군집으로 유사한 경로를 묶습니다. `이동 경로 비교`에서는 서로 다른 목적지가 한 군집으로 섞이지 않도록 `DBSCAN (eps=800m, min_samples=5)` 기준으로 출발지·도착지를 묶으며, 환승 등 20분 미만 경유지는 하나의 이동으로 자동 연결하고 10분 이상 기록이 끊긴 이동은 제외합니다.
         - **P90 (90th percentile)**: 과거 이동 시간 분포에서 상위 90% 기준 소요 시간(여유 출발 시각 계산에 활용)
         - **XGBoost**: Microsoft GeoLife 데이터로 학습해 1분 단위 속도·가속도·정지 비율 등으로 이동수단을 예측하는 분류 모델
+        - **Ridge 회귀 (scikit-learn)**: 추천 출발 시각 계산 시 과거 이동의 시간대(sin/cos 주기 변환)·출퇴근 혼잡 시간·주말 여부를 특성으로 소요 시간을 예측하는 선형 회귀 모델
         - **Reverse Geocoding**: GPS 좌표(위도·경도)를 건물명 또는 도로명 주소로 변환하는 과정(카카오맵 로컬 API 사용)
 
         ### 개인정보 처리 안내
