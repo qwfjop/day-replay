@@ -3302,16 +3302,24 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
     )
     st.altair_chart(chart, width="stretch")
 
+    def _place_link(url, label):
+        clean = str(label).replace(" ", "\u00a0").replace("#", "")
+        if "#" in url:
+            base, frag = url.split("#", 1)
+            sep = "&" if "?" in base else "?"
+            return f"{base}{sep}place={clean}#{frag}"
+        sep = "&" if "?" in url else "?"
+        return f"{url}{sep}place={clean}"
+
     rank_df = pd.DataFrame(
         {
             "순위": rank,
-            "장소명": row["장소명"],
+            "장소명": _place_link(row["지도 링크"], row["장소명"]),
             "방문 횟수": row["방문 횟수"],
             "총 체류 시간 (분)": round(row["총 체류 시간 (분)"], 1),
             "평균 체류 (분)": round(row["평균 체류 (분)"], 1),
             "방문 일수": row["방문 일수"],
             "최근 방문일": row["최근 방문일"],
-            "지도": row["지도 링크"],
         }
         for rank, row in enumerate(rows, start=1)
     )
@@ -3319,7 +3327,7 @@ def _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg,
         rank_df,
         hide_index=True,
         width="stretch",
-        column_config={"지도": st.column_config.LinkColumn("지도", display_text="열기")},
+        column_config={"장소명": st.column_config.LinkColumn("장소명", display_text=r"[?&]place=([^#]+)")},
     )
     if unresolved_count:
         st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건도 좌표로 묶었어요.")
@@ -3387,16 +3395,24 @@ def _render_visited_places_summary(rows, unresolved_count):
     )
     st.altair_chart(chart, width="stretch")
 
+    def _place_link(url, label):
+        clean = str(label).replace(" ", "\u00a0").replace("#", "")
+        if "#" in url:
+            base, frag = url.split("#", 1)
+            sep = "&" if "?" in base else "?"
+            return f"{base}{sep}place={clean}#{frag}"
+        sep = "&" if "?" in url else "?"
+        return f"{url}{sep}place={clean}"
+
     rank_df = pd.DataFrame(
         {
             "순위": rank,
-            "장소명": row["장소명"],
+            "장소명": _place_link(row["지도 링크"], row["장소명"]),
             "방문 횟수": row["방문 횟수"],
             "총 체류 시간 (분)": round(row["총 체류 시간 (분)"], 1),
             "평균 체류 (분)": round(row["평균 체류 (분)"], 1),
             "방문 일수": row["방문 일수"],
             "최근 방문일": row["최근 방문일"],
-            "지도": row["지도 링크"],
         }
         for rank, row in enumerate(rows, start=1)
     )
@@ -3404,7 +3420,7 @@ def _render_visited_places_summary(rows, unresolved_count):
         rank_df,
         hide_index=True,
         width="stretch",
-        column_config={"지도": st.column_config.LinkColumn("지도", display_text="열기")},
+        column_config={"장소명": st.column_config.LinkColumn("장소명", display_text=r"[?&]place=([^#]+)")},
     )
     if unresolved_count:
         st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건도 좌표로 묶었어요.")
