@@ -262,7 +262,9 @@ def show_trips(trips):
                 f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
             )
         st.caption(
-            "각 이동을 거리순 32점으로 맞추고 경로 간 제곱평균제곱근 거리 500m를 기준으로 묶었어요. 같은 길을 다른 수단으로 이동하면 한 경로로 보일 수 있어요."
+            "각 이동을 거리순 32점으로 리샘플링하고 경로 간 RMS 거리 500m 기준으로 군집화했어요. 같은 길을 다른 수단으로 이동하면 한 경로로 묶일 수 있어요."
+            if is_tech_mode()
+            else "비슷한 길로 다닌 이동들을 자동으로 같은 경로로 묶었어요. 같은 길을 다른 교통수단으로 이동하면 한 경로로 보일 수 있어요."
         )
         selected = st.selectbox("비교할 경로", ["전체", *stats["경로"]])
         if selected != "전체":
@@ -284,6 +286,8 @@ def show_trips(trips):
                 prefix = "전날 " if departure.date() < frame.iloc[0]["날짜"] else ""
                 st.write(
                     f"지난 이동 시간의 90백분위수로 계산한 출발 시각은 {prefix}{departure:%H:%M}이에요. 실시간 교통은 반영하지 않아요."
+                    if is_tech_mode()
+                    else f"평소보다 조금 막히는 날까지 고려하면 {prefix}{departure:%H:%M}에 출발하는 게 안전해요. (실시간 교통은 반영하지 않아요)"
                 )
         index = st.selectbox(
             "지도에서 볼 이동",
@@ -325,7 +329,7 @@ def show_trips(trips):
         view = pdk.data_utils.compute_view([point for path in paths for point in path], view_proportion=0.88)
         st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=640)
         st.caption(
-            "초록은 출발, 빨강은 도착이에요. 파란 선은 선택한 이동, 나머지는 경로별 색으로 표시했어요. 기록점 사이는 직선으로 이었어요."
+            "초록은 출발, 빨강은 도착이에요. 파란 선은 선택한 이동, 나머지는 경로별 색으로 표시했어요. 위치 사이는 직선으로 이었어요."
         )
 
     st.bar_chart(frame["출발"].str[:2].value_counts().sort_index(), x_label="출발 시각", y_label="횟수")
@@ -502,7 +506,9 @@ def show_overview(rows, trips, budgets, visits, names):
     st.subheader("월별 생활 반경")
     st.dataframe(pd.DataFrame(monthly).round(2), hide_index=True)
     st.caption(
-        "생활 반경은 체류 시간으로 가중한 중심에서 각 장소까지 거리의 제곱평균제곱근이에요. 처음 방문한 곳은 선택 기간 안에서만 세요."
+        "생활 반경은 체류 시간으로 가중한 중심에서 각 장소까지 거리의 제곱평균제곱근(RMS)이에요. 처음 방문한 곳은 선택 기간 안에서만 세요."
+        if is_tech_mode()
+        else "생활 반경은 주로 머무는 중심에서 얼마나 넓게 활동하는지 나타내는 평균 거리예요. 처음 방문한 곳은 선택한 기간 안에서만 세요."
     )
     patterns = sorted(habits.items(), key=lambda x: -len(x[1]))
     shown = [(k, ds) for k, ds in patterns if len(ds) >= 3 and k[2] != 0][:5]
@@ -646,7 +652,7 @@ def read_track(data):
         if points:
             segments.append(points)
     if not segments:
-        raise ValueError("GPX 파일에서 경로 기록점을 찾지 못했습니다.")
+        raise ValueError("GPX 파일에서 위치 기록을 찾지 못했습니다.")
     return segments
 
 
@@ -1530,7 +1536,8 @@ def show_map(route_days, day, stats, selection, timeline_items=None):
         if not rows:
             st.info("이 영역에서 기록을 찾지 못했습니다.")
         for row in rows:
-            label = f"{row['day']:%Y-%m-%d} · {row['start']:%H:%M}–{row['end']:%H:%M} · 기록점 {row['count']}개"
+            pt_label = f"GPS 좌표 {row['count']}개" if is_tech_mode() else f"위치 {row['count']}개"
+            label = f"{row['day']:%Y-%m-%d} · {row['start']:%H:%M}–{row['end']:%H:%M} · {pt_label}"
             st.button(label, key=f"area-row-{row['day']}", on_click=select_area_day, args=(row, day))
     st.caption("선 색은 AI가 예측한 이동수단, 회색 점은 체류 지점, 주황색 점은 선택 시각의 위치입니다.")
 
@@ -1650,7 +1657,7 @@ def render_analysis_controls(show_day_picker=True, *, stacked=False):
     route_days = split_route(segments)
     dates = get_sorted_days(route_days)
     if not dates:
-        st.info("불러온 파일에 경로 기록점이 없습니다.")
+        st.info("불러온 파일에 위치 기록이 없습니다.")
         return None, None, None, None
 
     with st.container(border=True):
@@ -1690,6 +1697,10 @@ def render_analysis_controls(show_day_picker=True, *, stacked=False):
     return route_days, dates, day, stop_min_minutes
 
 
+def is_tech_mode():
+    return bool(st.session_state.get("tech_mode", False))
+
+
 def page_home():
     ensure_data_loaded()
     st.title("🗺️ Day Replay")
@@ -1698,6 +1709,29 @@ def page_home():
         "GPX나 Google 타임라인 JSON을 올리면 이동 경로와 머문 곳을 지도에서 확인하고, "
         "속도 변화를 살펴보거나 이동 기록을 내려받을 수 있습니다."
     )
+
+    with st.container(border=True):
+        st.markdown("### 👋 설명 방식 선택")
+        mode_labels = {
+            False: "아니요, 쉬운 말로 볼게요 (일반 모드)",
+            True: "네, 알고리즘·통계 용어 그대로 볼게요 (전문 모드)",
+        }
+        chosen_tech = st.radio(
+            "프로그래밍이나 데이터 분석 용어에 익숙하신가요?",
+            [False, True],
+            index=1 if is_tech_mode() else 0,
+            format_func=mode_labels.__getitem__,
+            key="home_tech_mode",
+            horizontal=True,
+        )
+        if chosen_tech != is_tech_mode():
+            st.session_state["tech_mode"] = chosen_tech
+            st.rerun()
+        st.caption(
+            "DBSCAN/HDBSCAN, 핵심점·경계점·노이즈, RMS 거리, 90백분위수 등 알고리즘·통계 용어를 정확하게 표시해요."
+            if is_tech_mode()
+            else "DBSCAN·핵심점·90백분위수 같은 전문 용어 대신 '거리 기준 묶기', '중심 위치', '여유 출발 시각'처럼 일상 표현으로 안내해요."
+        )
 
     with st.container(border=True):
         st.markdown("### 분석할 기록 선택")
@@ -1744,7 +1778,7 @@ def page_home():
         segs = st.session_state["active_segments"]
         n_days = len(split_route(segs))
         n_points = sum(len(s) for s in segs)
-        st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록점 {n_points}개")
+        st.success(f"현재 기록 · **{active_dataset_label()}** · {n_days}일 · 위치 기록 {n_points:,}개")
 
     if st.session_state["active_source"] == "sample":
         st.caption("합성 경로와 역 위치 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · ODbL")
@@ -1755,7 +1789,7 @@ def page_home():
         st.write("AI가 예측한 이동수단을 시간과 지도 위에 색으로 함께 보여 줍니다. 시간축을 움직이면 그 순간의 위치와 속도가 보입니다.")
         st.markdown("**📅 날짜별 비교**")
         st.write("여러 날의 이동 거리, 이동 시간, 정지 시간, 체류 지점 수를 비교합니다.")
-        st.markdown("**🏆 방문 장소와 군집 분석**")
+        st.markdown("**🏆 방문 장소와 군집 분석**" if is_tech_mode() else "**🏆 자주 방문한 장소 분석**")
         st.write("자주 머문 곳을 묶고, 두 장소 사이에 얼마나 걸렸는지와 하루를 어디서 보냈는지 살펴봐요.")
     with col2:
         st.markdown("**📥 이동 기록과 내보내기**")
@@ -1773,8 +1807,8 @@ def page_home():
     with st.expander("ℹ️ 분석 기준과 개인정보 처리"):
         st.markdown(
             """
-            - **체류 지점**은 Google 타임라인의 방문 기록과 GPX에서 추정한 체류를 포함합니다. GPX는 연속 기록점이 **30 m** 이내에서 설정한 시간 이상 이어지면 체류로 표시합니다.
-            - **이동수단**은 AI가 예측합니다. 경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화로 도보, 달리기, 자전거, 자동차, 버스, 지하철, 기차 중 하나를 고릅니다. 체류 시간은 빼고, 3분보다 짧게 바뀐 예측은 앞 구간에 합칩니다. 기록점이 드물어 예측할 수 없는 구글 경로는 구글이 기록한 이동수단을 보입니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
+            - **체류 지점**은 Google 타임라인의 방문 기록과 GPX에서 추정한 체류를 포함합니다. GPX는 연속된 위치가 **30 m** 이내에서 설정한 시간 이상 이어지면 체류로 표시합니다.
+            - **이동수단**은 AI가 예측합니다. 경로를 1분씩 나누어 속도·정지 비율·가속도·방향 변화로 도보, 달리기, 자전거, 자동차, 버스, 지하철, 기차 중 하나를 고릅니다. 체류 시간은 빼고, 3분보다 짧게 바뀐 예측은 앞 구간에 합칩니다. 위치 기록이 드물어 예측할 수 없는 구글 경로는 구글이 기록한 이동수단을 보입니다. 150 km/h를 넘는 값은 GPS 오차로 보고 속도를 0으로 처리합니다.
             - **개인정보 처리** 시 업로드 파일은 세션의 임시 메모리에서 처리하며, 앱은 파일을 디스크나 로그에 남기지 않습니다.
             """
         )
@@ -2305,7 +2339,8 @@ def _build_timeline_items(day_segments, stats, results):
         place = results.get(coord_key(stop.coordinate))
         title = place.name if place else f"체류 지점 {index + 1}"
         lat, lon = stop.coordinate
-        subtitle = f"체류 {mins:.0f}분 · 기록점 {stop.point_count}개 · {lat:.4f}, {lon:.4f}"
+        pt_text = f"GPS 좌표 {stop.point_count}개" if is_tech_mode() else f"위치 {stop.point_count}개"
+        subtitle = f"체류 {mins:.0f}분 · {pt_text} · {lat:.4f}, {lon:.4f}"
         events.append((
             stop.start,
             {
@@ -2358,7 +2393,7 @@ def _build_timeline_items(day_segments, stats, results):
                 "index": index,
                 "icon": icon,
                 "title": f"{transport} · {label} {index + 1}",
-                "subtitle": f"기록점 {len(segment)}개",
+                "subtitle": f"GPS 좌표 {len(segment)}개" if is_tech_mode() else f"위치 {len(segment)}개",
                 "time": duration,
                 "second": seconds_of_day(first) if first else None,
                 "endSecond": seconds_of_day(max(times)) if times else None,
@@ -2410,7 +2445,7 @@ def page_map_timeline():
     route_days = split_route(segments)
     dates = get_sorted_days(route_days)
     if not dates:
-        st.info("불러온 파일에 경로 기록점이 없습니다.")
+        st.info("불러온 파일에 위치 기록이 없습니다.")
         return
     dated = sorted(d for d in dates if d is not None)
 
@@ -2485,7 +2520,7 @@ def render_motion(stats):
     st.subheader("이동 흐름")
     legs = flat_legs(stats)
     if not legs:
-        st.info("AI가 이동수단을 예측하려면 1분 안에 기록점이 4개 이상 있는 경로가 필요합니다.")
+        st.info("AI가 이동수단을 예측하려면 1분 안에 위치가 4개 이상 기록된 경로가 필요합니다.")
         return
     leg_df = pd.DataFrame(
         {
@@ -2811,19 +2846,25 @@ def _get_cluster_settings():
 
 
 def page_visited_places(section="방문 장소와 군집 분석"):
-    st.title(section)
+    tech = is_tech_mode()
+    page_title = section if (section != "방문 장소와 군집 분석" or tech) else "자주 방문한 장소 분석"
+    st.title(page_title)
     if section != "방문 장소와 군집 분석":
         route_days, _, _, params = render_analysis_controls(show_day_picker=False)
         if route_days is None:
             return
         stop_min_minutes = params
         radius, min_points, method = _get_cluster_settings()
-        setting_detail = (
-            f"{method} · 최소 군집 크기 {min_points}"
-            if method == "HDBSCAN"
-            else f"{method} · 이웃 거리 {radius:,}m · 최소 {min_points}점"
-        )
-        st.caption(f"장소 묶기 설정 · {setting_detail} (방문 장소와 군집 분석과 연동)")
+        if tech:
+            setting_detail = (
+                f"{method} · 최소 군집 크기 {min_points}"
+                if method == "HDBSCAN"
+                else f"{method} · 이웃 거리 {radius:,}m · 최소 {min_points}점"
+            )
+            st.caption(f"장소 묶기 설정 · {setting_detail} (방문 장소와 군집 분석과 연동)")
+        else:
+            setting_detail = "자동 밀도 묶기" if method == "HDBSCAN" else f"반경 {radius:,}m 묶기"
+            st.caption(f"장소 묶기 기준 · {setting_detail} (자주 방문한 장소 분석과 연동)")
         cluster_settings = (radius, min_points, method, section)
         job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
         if job is not None and not job.done:
@@ -2844,7 +2885,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
     route_days = split_route(segments)
     dates = get_sorted_days(route_days)
     if not dates:
-        st.info("불러온 파일에 경로 기록점이 없습니다.")
+        st.info("불러온 파일에 위치 기록이 없습니다.")
         return
 
     saved_radius, saved_min_points, saved_method = _get_cluster_settings()
@@ -2858,23 +2899,44 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             st.session_state["stop_min_minutes"] = stop_min_minutes
         with st.expander("장소 묶기", expanded=True):
             method_options = ["DBSCAN", "HDBSCAN"]
+            method_labels = (
+                {"DBSCAN": "DBSCAN", "HDBSCAN": "HDBSCAN"}
+                if tech
+                else {"DBSCAN": "거리 기준 묶기", "HDBSCAN": "밀도 기준 묶기 (자동)"}
+            )
             method = st.radio(
-                "군집 분석 방법", method_options,
+                "군집 분석 방법" if tech else "가까운 장소 묶는 방식",
+                method_options,
                 index=method_options.index(saved_method) if saved_method in method_options else 0,
+                format_func=method_labels.__getitem__,
                 horizontal=True,
-                help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.",
+                help=(
+                    "DBSCAN은 직접 정한 거리(eps)로, HDBSCAN은 주변 점의 밀도에 따라 군집을 묶어요."
+                    if tech
+                    else "거리 기준은 정한 반경 안을 한 장소로, 밀도 기준은 자주 모인 곳을 자동으로 묶어요."
+                ),
             )
             distance_col, points_col = st.columns(2)
             with distance_col:
                 radius = st.slider(
-                    "이웃 거리 (m)", 100, 5000, int(max(100, min(5000, saved_radius))), step=100,
+                    "이웃 거리 (m)" if tech else "같은 장소로 묶을 거리 (m)",
+                    100, 5000, int(max(100, min(5000, saved_radius))), step=100,
                     disabled=method == "HDBSCAN",
-                    help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
+                    help=(
+                        "DBSCAN 반경(eps)입니다. 값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 군집으로 묶어요."
+                        if tech
+                        else "이 거리 안에 있는 지점들은 같은 장소로 묶어요. 넓힐수록 캠퍼스나 동네 단위로 묶입니다."
+                    ),
                 )
             with points_col:
+                min_label = (
+                    ("최소 점 수 (min_samples)" if method == "DBSCAN" else "최소 군집 크기 (min_cluster_size)")
+                    if tech
+                    else "한 장소로 묶을 최소 횟수"
+                )
                 min_points = st.slider(
-                    "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, int(saved_min_points),
-                    help="서로 다른 체류 좌표를 기준으로 세요.",
+                    min_label, 2, 15, int(saved_min_points),
+                    help="서로 다른 체류 좌표를 기준으로 세요." if tech else "이 횟수 이상 머문 곳만 하나의 장소로 묶어요.",
                 )
             st.session_state["cluster_method"] = method
             st.session_state["cluster_radius_m"] = radius
@@ -2904,12 +2966,16 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             return
         point_count = sum(len(seg) for day in route_days.values() for seg in day)
         stay_count = sum(map(len, visits.values()))
-        st.write(f"기록 {point_count:,}점 → 체류 구간 {stay_count:,}개 → {method} 입력 {len(cluster_points):,}점")
-        st.caption(
-            f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 찾아요. "
-            "기록이 10분 넘게 끊기면 구간을 나눠요. "
-            "한 번 머물 때 시간순으로 최대 5점을 뽑고 소수점 다섯째 자리까지 같은 좌표는 한 번만 써요."
-        )
+        if tech:
+            st.write(f"GPS 좌표 {point_count:,}개 → 체류 구간 {stay_count:,}개 → {method} 입력 {len(cluster_points):,}점")
+            st.caption(
+                f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 찾아요. "
+                "기록이 10분 넘게 끊기면 구간을 나눠요. "
+                "한 번 머물 때 시간순으로 최대 5점을 뽑고 소수점 다섯째 자리까지 같은 좌표는 한 번만 써요."
+            )
+        else:
+            st.write(f"전체 위치 {point_count:,}개 중 머문 구간 {stay_count:,}개를 분석해 자주 간 장소를 묶었어요.")
+            st.caption(f"반경 30m 안에 {stop_min_minutes:g}분 이상 머문 곳을 기준으로 계산해요.")
         clusters = [row for row in rows if isinstance(row["_key"], int)]
         st.caption(f"여러 좌표를 묶은 장소 {len(clusters)}곳 · 전체 {len(rows)}곳")
 
@@ -2925,20 +2991,35 @@ def page_visited_places(section="방문 장소와 군집 분석"):
                             regions = " · ".join(row["지역"])
                             label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
                             st.caption(f"{label} · {regions}")
-                        st.write(
-                            f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
-                            f"중복을 뺀 표본 {row['체류 좌표 수']}개"
-                        )
+                        if tech:
+                            st.write(
+                                f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
+                                f"고유 표본 {row['체류 좌표 수']}개"
+                            )
+                        else:
+                            st.write(f"방문 {row['방문 횟수']}회 · 총 머문 시간 {row['총 체류 시간 (분)']:g}분")
 
     with right_col:
-        st.subheader(f"체류 지점 지도 ({method})")
-        st.markdown(
-            "색상: 군집 구분 · ● 군집(채운 원) · ◌ 노이즈(점선 원)"
-            if method == "HDBSCAN"
-            else "색상: 군집 구분 · ● 핵심점(채운 원) · ○ 경계점(테두리 원) · ◌ 노이즈(점선 원)"
-        )
+        if tech:
+            st.subheader(f"체류 지점 지도 ({method})")
+            st.markdown(
+                "색상: 군집 구분 · ● 군집(채운 원) · ◌ 노이즈(점선 원)"
+                if method == "HDBSCAN"
+                else "색상: 군집 구분 · ● 핵심점(채운 원) · ○ 경계점(테두리 원) · ◌ 노이즈(점선 원)"
+            )
+        else:
+            st.subheader("자주 머문 장소 지도")
+            st.markdown(
+                "색상: 장소 구분 · ● 자주 머문 곳(채운 원) · ◌ 가끔 들른 곳(점선 원)"
+                if method == "HDBSCAN"
+                else "색상: 장소 구분 · ● 중심 위치(채운 원) · ○ 주변 위치(테두리 원) · ◌ 가끔 들른 곳(점선 원)"
+            )
         show_cluster_map(cluster_points, height=780)
-        st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
+        st.caption(
+            "색 테두리는 같은 군집의 점을 감싼 볼록 껍질(Convex Hull) 범위예요."
+            if tech
+            else "색 테두리는 같은 장소로 묶인 구역을 보여줘요."
+        )
 
     _render_visited_places_summary(rows, unresolved_count)
 
@@ -3044,7 +3125,7 @@ def page_export():
             seg_rows = [
                 {
                     "구간 번호": index,
-                    "기록점 수": len(segment),
+                    "위치 개수": len(segment),
                     "시작 시각": segment[0].timestamp.strftime("%H:%M:%S") if segment[0].timestamp else "시각 미상",
                     "종료 시각": segment[-1].timestamp.strftime("%H:%M:%S") if segment[-1].timestamp else "시각 미상",
                 }
@@ -3067,7 +3148,11 @@ def main():
             "분석": [
                 st.Page(page_overview, title="생활 패턴 요약", icon="📊"),
                 st.Page(page_map_timeline, title="지도와 타임라인", icon="🗺️"),
-                st.Page(page_visited_places, title="방문 장소와 군집 분석", icon="🏆"),
+                st.Page(
+                    page_visited_places,
+                    title="방문 장소와 군집 분석" if is_tech_mode() else "자주 방문한 장소 분석",
+                    icon="🏆",
+                ),
                 st.Page(page_commute, title="반복 이동과 통학 경로", icon="🚇"),
                 st.Page(page_budget, title="시간 사용 분석", icon="⏱️"),
                 st.Page(page_multiday, title="날짜별 비교", icon="📅"),
@@ -3088,6 +3173,15 @@ def main():
         st.session_state["sample_lookup"] = enabled
         if not enabled:
             cancel_lookup()
+    sidebar_tech = st.sidebar.toggle(
+        "전문 용어 보기",
+        value=is_tech_mode(),
+        key="sidebar_tech_mode",
+        help="켜면 DBSCAN·핵심점·RMS 등 알고리즘과 통계 용어를 그대로 표시합니다.",
+    )
+    if sidebar_tech != is_tech_mode():
+        st.session_state["tech_mode"] = sidebar_tech
+        st.rerun()
     st.sidebar.caption(f"현재 기록 · {active_dataset_label()}")
     if kakao_api_key():
         st.sidebar.radio(
@@ -9936,7 +10030,7 @@ RESOURCES = {
         b"w1eevG9KWyvMhHNK7f0FCk+S0Z/ej81RPTnKIHCz3M8wAEE8WzRRsVSHzj/U1a8Lsxq66QZQvcLZ1sJ5KAFRKFBKcK6xhHPDstc8zinGMs4IgXxcEXzm/K1dZXiPeGsfpPiQfjuD4BE5IG6GV59aHMd6IJRZIHxO0nVXhSMEJwpgkmtB1RRpzI/+M9Zq8cEX6fdtUTVQaZU7ihr/llG+JfI+6EVQ+fkKU25LqiLXT9xBTTFM9nAbKXhCza9a6vojXHSfX0gjYdBIxksJq4Ds4Vqc+9e5W8mVtX6Gmm3lIJDelQiBLuoC9uEGj5grNVaVuEw8adLJDfaiURg2tPEUOjXbvGYfskY3Gk3I/YXj1keyoWiLU7XIxe/uOOlnBu/dDYIeOlnLCIeVBIjFW0xbmrVl1ujzShNoUVTIuTScIj8eY0uv9yTHIbSnSUwW1zcVeFZJiypFYkXcC3YWwm6DtkTctrSDzKB80PSjfxVYL69H/2SgyfyuShg5dZX1fJ6j0fylLnOAE+CcZ6XmXbgNc+LigRqswooUTr7k8TgBbe3TzDSsTOXaT4/rjgb/6sNr7tZvJsScvYtAnWj8bSs/px0JBm+UBDEqATOlD2ARhMR/5T009U11ghTK4/9cxOnoR0N+O4o6vk3iFMbe8VuGoyiHFVXTG63gJ4i1k/KUQFq06A5GPAnIlm77B8lf4y5gra4Jlhp3UbGgbRPKwRVNLm12OH8v+/NtzGh+6sw0ge5ogHs6VgTIE7sIiVV4Xn5CJ1TH6E7QMDa6fUnB2ABHOKLzhVrfL4KTyeaEZSIruMn2RU7yRJxqNMmOtwl3mN2mzGVCCZTiAzGrDv49X2HMaJFkaz9yYxZrwWeIyPb+7iBL4x6XLHEzvGMgW5Vtp8ymMrOPGb04OiDg3q17jDYdpZjHh1ySgvVDbQ8pyS76yn+P62AUE+ad73bES1cNXhK5U+FkIq4qdz9sAAAAe5Nxe8x9jo4AAdjzDpStQa+0GzKxxGf7AgAAAAAEWVo="
     ),
     "app.js": (
-        "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4FMuFpRdADGbyhnGNhe8jvUULDEJEafgboMdnF73Ro7Hp9oYPCDj1jwlJhiZSUeD"
+        "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4FMvFpddADGbyhnGNhe8jvUULDEJEafgboMdnF73Ro7Hp9oYPCDj1jwlJhiZSUeD"
         "jIlGO/pmbMMvrPAppG3KWfUqtEkx+BH6sKvoeaA7gxLweaipg5yp6jcg+WNVcNtAzoc5el9GSIZVPEMl0cicEw5tvbUFrmYI"
         "oNSRQfY1WsbhIGCocoH19W1fB/hZVTruUGmugVHuhtkESiI8zs9tBwgfM3qJOQVHA8YuL130uMXG0v/xtuWTKD1z4Oi76yed"
         "WkOM4iVeKp5djpX9o4BrsVARERS98zL3t7zJDH2rNpc05U6D4lw3WGfQUmIdHW2MKKZamc2Vdtombuw2v4LddZ6ObQ/lc7d9"
@@ -9971,53 +10065,53 @@ RESOURCES = {
         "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"
-        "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"
-        "scRn+wIAAAAABFla"
+        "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"
+        "ugDGv7HEZ/sCAAAAAARZWg=="
     ),
 }
 

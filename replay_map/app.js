@@ -197,7 +197,7 @@ function mount(root, setTrigger) {
     const point = nearest(data?.timed ?? [], second);
     const coordinates = matchingPoint ?? visit?.slice(2) ?? (point && Math.abs(second - point[0]) <= 120 ? point.slice(1) : null);
     const move = data?.moves.find(item => item[0] <= second && second <= item[1]);
-    const where = matchingPoint ? "영역 안 첫 기록점" : visit ? "체류 지점" : point ? `가까운 기록점 ${clock(point[0])}` : "";
+    const where = matchingPoint ? "영역 안 첫 위치" : visit ? "체류 지점" : point ? `가장 가까운 위치 ${clock(point[0])}` : "";
     status.textContent = !coordinates ? "이 시각에 표시할 위치가 없습니다."
       : move ? `${move[2]} · 평균 ${move[3]} km/h · ${where}` : where;
     if (!coordinates) {
