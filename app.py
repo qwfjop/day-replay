@@ -37,7 +37,7 @@ from importlib import reload
 import resources
 
 # Streamlit Cloud can rerun app.py while keeping imported modules in memory.
-if not {"neutrino.json", "olms.js", "sample_modes.json"}.issubset(resources.RESOURCES):
+if not {"neutrino.json", "olms.js"}.issubset(resources.RESOURCES):
     reload(resources)
 RESOURCES = resources.RESOURCES
 
@@ -1408,34 +1408,7 @@ def merge_intervals(intervals):
     return merged
 
 
-def planned_sample_legs(segments):
-    """Show the simulator's itinerary for the bundled sample."""
-    itinerary = json.loads(asset("sample_modes.json"))
-    modes = {"foot": "Walking", "bike": "Cycling", "bus": "Bus", "daejeon": "Bus",
-             "line2": "Subway", "line6": "Subway", "sillim": "Subway", "train": "Train"}
-    legs = {}
-    for index, segment in enumerate(segments):
-        points = [p for p in segment if p.timestamp is not None]
-        if not points or not points[0].sample:
-            continue
-        date_key = points[0].timestamp.date()
-        midnight = datetime.combine(date_key, datetime.min.time(), tzinfo=SEOUL)
-        timed = prediction_points(points)
-        times = [point[0] for point in timed]
-        for first, last, mode, _, _ in itinerary.get(date_key.isoformat(), ()):
-            start = midnight + timedelta(seconds=first)
-            end = midnight + timedelta(seconds=last)
-            a = bisect_left(times, start.timestamp())
-            b = bisect_right(times, end.timestamp())
-            coords = [(lat, lon) for _, lat, lon in timed[a:b]]
-            if len(coords) < 2:
-                continue
-            meters = sum(haversine_meters(x, y) for x, y in zip(coords, coords[1:]))
-            legs.setdefault(index, []).append(Leg(start, end, modes[mode], last - first, meters, tuple(coords)))
-    return legs
-
-
-def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0, use_sample_itinerary=False):
+def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0):
     distance_m = 0.0
     moving_seconds = 0.0
     stopped_seconds = 0.0
@@ -1489,7 +1462,8 @@ def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0, use_sample_i
     avg_moving_kmh = (distance_km / (moving_seconds / 3600.0)) if moving_seconds > 0 else 0.0
     stops = detect_stops(segments, max_radius_m=stop_radius_m, min_duration_s=stop_min_minutes * 60.0)
 
-    legs = planned_sample_legs(segments) if use_sample_itinerary else day_legs(segments, stops)
+    # 이동수단별 시간은 AI가 예측한 이동 구간으로 센다.
+    legs = day_legs(segments, stops)
     mode_seconds = {"Stopped": stopped_seconds}
     for leg_list in legs.values():
         for leg in leg_list:
@@ -1509,7 +1483,7 @@ def analyze_day(segments, stop_radius_m=30.0, stop_min_minutes=2.0, use_sample_i
     )
 
 
-def build_markdown_log(day, stats, sample_itinerary=False):
+def build_markdown_log(day, stats):
     day_label = day.isoformat() if day is not None else "날짜 미상"
     lines = [
         f"# Day Replay 이동 기록 — {day_label}",
@@ -1520,8 +1494,7 @@ def build_markdown_log(day, stats, sample_itinerary=False):
         f"- **이동 중 평균 속도** {stats.avg_moving_kmh:.1f} km/h (최고 {stats.max_speed_kmh:.1f} km/h)",
         f"- **체류 지점** {len(stats.stops)}곳 (정지 시간 {stats.stopped_seconds / 60:.0f}분)",
     ]
-    source = "샘플 설정" if sample_itinerary else "AI 예측"
-    lines.extend(["", f"## 이동수단별 시간 ({source})"])
+    lines.extend(["", "## 이동수단별 시간 (AI 예측)"])
     for mode, minutes in stats.mode_minutes.items():
         lines.append(f"- **{mode_label(mode)}** {minutes:.1f}분")
 
@@ -1610,7 +1583,7 @@ def icon_data_uri(name):
 
 
 def mode_icon_url(mode):
-    filename = MODE_ICON_FILES.get({"Walking": "walk", "Running": "run", "Cycling": "bike"}.get(mode, mode.lower()))
+    filename = MODE_ICON_FILES.get(mode)
     return icon_data_uri(filename) if filename else ""
 
 
@@ -2802,16 +2775,7 @@ def page_map_timeline():
                 st.rerun()
 
         day_segments = route_days.get(day, [])
-        use_sample_itinerary = st.session_state["active_source"] == "sample"
-        if use_sample_itinerary:
-            source = st.segmented_control(
-                "샘플 이동수단", ["샘플 설정", "AI 예측"],
-                default="샘플 설정", required=True, key="sample_transport_source",
-            )
-            use_sample_itinerary = source == "샘플 설정"
-            st.caption("샘플 설정은 합성 경로를 만들 때 지정한 이동수단이에요. AI 예측을 누르면 GPS만으로 분류한 결과를 볼 수 있어요.")
-        stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes,
-                            use_sample_itinerary=use_sample_itinerary)
+        stats = analyze_day(day_segments, stop_min_minutes=stop_min_minutes)
         merged_stop_count = sum(1 for it in _build_timeline_items(day_segments, stats, {}) if it["kind"] == "stop")
         st.caption(
             f"**{stats.distance_km:.2f} km** · 이동 {format_minutes(stats.moving_seconds)} · "
@@ -2831,18 +2795,18 @@ def page_map_timeline():
 
     flow_col, search_col = st.columns([1, 2], gap="medium")
     with flow_col:
-        render_motion(stats, sample_itinerary=use_sample_itinerary)
+        render_motion(stats)
     with search_col:
         render_area_results(day)
     with st.expander("이 날짜의 기록 내려받기"):
-        show_export(day, day_segments, stats, sample_itinerary=use_sample_itinerary)
-    gaps = [] if use_sample_itinerary else prediction_gaps(day_segments, stats.stops)
+        show_export(day,day_segments,stats)
+    gaps = prediction_gaps(day_segments, stats.stops)
     if gaps:
         with st.expander(f"이동수단을 알 수 없는 구간 {len(gaps)}개", expanded=False):
             st.dataframe(gaps, hide_index=True, width="stretch")
 
 
-def render_motion(stats, sample_itinerary=False):
+def render_motion(stats):
     """언제 어떤 이동수단으로 얼마나 빨리 움직였는지 시간축 그래프와 표로 보여 준다."""
     st.subheader("이동 흐름")
     legs = flat_legs(stats)
@@ -2880,7 +2844,7 @@ def render_motion(stats, sample_itinerary=False):
     )
     st.dataframe(summary_df, hide_index=True, width="stretch")
 
-    metrics = None if sample_itinerary else load_metrics()
+    metrics = load_metrics()
     if metrics:
         st.caption(
             "GPS 기록을 1분씩 나눠서 얼마나 빠르게 움직였는지, 얼마나 자주 멈췄는지 등을 보고 이동수단을 추정해요. "
@@ -3536,9 +3500,9 @@ def show_multiday(route_days, stop_min_minutes):
     st.dataframe(summary_df, hide_index=True, width="stretch")
 
 
-def show_export(day, day_segments, stats, sample_itinerary=False):
+def show_export(day, day_segments, stats):
     day_slug = day.isoformat() if day is not None else "undated"
-    markdown_log = build_markdown_log(day, stats, sample_itinerary=sample_itinerary)
+    markdown_log = build_markdown_log(day, stats)
     stops_csv = build_stops_csv(day, stats)
     day_gpx = export_gpx(day_segments)
 
