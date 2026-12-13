@@ -236,92 +236,99 @@ def show_trips(trips):
     morning = frame[(frame["출발"] >= "05:00") & (frame["출발"] < "11:00")]
     pairs = (morning if len(morning) else frame).value_counts(["출발지", "도착지"])
     start, finish = pairs.index[0]
-    left, right = st.columns(2)
-    origins = frame["출발지"].value_counts().index.tolist()
-    origin = left.selectbox("출발지", origins, index=origins.index(start))
-    frame = frame[frame["출발지"] == origin]
-    targets = frame["도착지"].value_counts().index.tolist()
-    target = right.selectbox("도착지", targets, index=targets.index(finish) if origin == start else 0)
-    frame = frame[frame["도착지"] == target].reset_index(drop=True)
-    frame["경로"] = route_labels(frame["path"].tolist())
-    stats = route_stats(frame)
-    stats["가까이 지난 역"] = station_hints(frame)
-    st.dataframe(stats.round(1), hide_index=True)
-    st.caption(
-        "경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요. 승하차 여부는 알 수 없어요. 역 위치 · © OpenStreetMap contributors"
-    )
-    reliable = stats[stats["횟수"] >= 5]
-    if len(reliable) > 1:
-        fastest = reliable.loc[reliable["중앙값(분)"].idxmin()]
-        stable = reliable.loc[reliable["표준편차(분)"].idxmin()]
-        st.write(
-            f"5회 이상 이동한 경로 중 중앙값이 가장 짧은 건 {fastest['경로']}({fastest['중앙값(분)']:.1f}분), "
-            f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
+
+    left_col, right_col = st.columns([1.05, 1.35], gap="medium")
+    with left_col:
+        left, right = st.columns(2)
+        origins = frame["출발지"].value_counts().index.tolist()
+        origin = left.selectbox("출발지", origins, index=origins.index(start))
+        frame = frame[frame["출발지"] == origin]
+        targets = frame["도착지"].value_counts().index.tolist()
+        target = right.selectbox("도착지", targets, index=targets.index(finish) if origin == start else 0)
+        frame = frame[frame["도착지"] == target].reset_index(drop=True)
+        frame["경로"] = route_labels(frame["path"].tolist())
+        stats = route_stats(frame)
+        stats["가까이 지난 역"] = station_hints(frame)
+        st.dataframe(stats.round(1), hide_index=True)
+        st.caption(
+            "경로별로 절반 이상이 150m 이내를 지난 역 중 다른 경로와 차이가 큰 곳을 표시해요. 승하차 여부는 알 수 없어요. 역 위치 · © OpenStreetMap contributors"
         )
-    st.caption(
-        "각 이동을 거리순 32점으로 맞추고 경로 간 제곱평균제곱근 거리 500m를 기준으로 묶었어요. 같은 길을 다른 수단으로 이동하면 한 경로로 보일 수 있어요."
-    )
-    selected = st.selectbox("비교할 경로", ["전체", *stats["경로"]])
-    if selected != "전체":
-        frame = frame[frame["경로"] == selected].reset_index(drop=True)
-    minutes = frame["소요 시간(분)"]
-    st.caption(
-        f"선택한 구간에서 총 {minutes.sum()/60:.1f}시간을 보냈어요. 경유지에서 기다린 시간도 포함해요."
-    )
-    st.bar_chart(frame["출발"].str[:2].value_counts().sort_index(), x_label="출발 시각", y_label="횟수")
-    a, b, c = st.columns(3)
-    a.metric("이동 횟수", f"{len(frame)}회")
-    b.metric("중앙값", f"{minutes.median():.1f}분")
-    c.metric("최단 ~ 최장", f"{minutes.min():.1f} ~ {minutes.max():.1f}분")
-    if len(frame) >= 10:
-        deadline = st.time_input("도착하고 싶은 시각", value=pd.Timestamp("09:00").time())
-        if deadline:
-            departure = pd.Timestamp.combine(frame.iloc[0]["날짜"], deadline) - timedelta(
-                minutes=minutes.quantile(0.9)
-            )
-            prefix = "전날 " if departure.date() < frame.iloc[0]["날짜"] else ""
+        reliable = stats[stats["횟수"] >= 5]
+        if len(reliable) > 1:
+            fastest = reliable.loc[reliable["중앙값(분)"].idxmin()]
+            stable = reliable.loc[reliable["표준편차(분)"].idxmin()]
             st.write(
-                f"지난 이동 시간의 90백분위수로 계산한 출발 시각은 {prefix}{departure:%H:%M}이에요. 실시간 교통은 반영하지 않아요."
+                f"5회 이상 이동한 경로 중 중앙값이 가장 짧은 건 {fastest['경로']}({fastest['중앙값(분)']:.1f}분), "
+                f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
             )
-    index = st.selectbox(
-        "지도에서 볼 이동",
-        list(frame.index),
-        format_func=lambda i: f"{frame.at[i, '날짜']} · {frame.at[i, '출발']} → {frame.at[i, '도착']}",
-    )
-    paths = frame["path"].tolist()
-    palette = [[236, 127, 36], [0, 151, 135], [169, 93, 195], [165, 95, 60]]
-    colors = {name: palette[i % len(palette)] for i, name in enumerate(stats["경로"])}
-    layers = [
-        pdk.Layer(
-            "PathLayer",
-            [{"path": p, "rgb": colors[k]} for p, k in zip(paths, frame["경로"])],
-            get_path="path",
-            get_color="rgb",
-            width_min_pixels=3,
-        ),
-        pdk.Layer(
-            "PathLayer",
-            [{"path": paths[index]}],
-            get_path="path",
-            get_color=[37, 99, 235],
-            width_min_pixels=5,
-        ),
-        pdk.Layer(
-            "ScatterplotLayer",
-            [
-                {"pos": paths[index][0], "rgb": [0, 150, 80]},
-                {"pos": paths[index][-1], "rgb": [220, 60, 40]},
-            ],
-            get_position="pos",
-            get_fill_color="rgb",
-            radius_min_pixels=6,
-        ),
-    ]
-    view = pdk.data_utils.compute_view([point for path in paths for point in path])
-    st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=380)
-    st.caption(
-        "초록은 출발, 빨강은 도착이에요. 파란 선은 선택한 이동, 나머지는 경로별 색으로 표시했어요. 기록점 사이는 직선으로 이었어요."
-    )
+        st.caption(
+            "각 이동을 거리순 32점으로 맞추고 경로 간 제곱평균제곱근 거리 500m를 기준으로 묶었어요. 같은 길을 다른 수단으로 이동하면 한 경로로 보일 수 있어요."
+        )
+        selected = st.selectbox("비교할 경로", ["전체", *stats["경로"]])
+        if selected != "전체":
+            frame = frame[frame["경로"] == selected].reset_index(drop=True)
+        minutes = frame["소요 시간(분)"]
+        st.caption(
+            f"선택한 구간에서 총 {minutes.sum()/60:.1f}시간을 보냈어요. 경유지에서 기다린 시간도 포함해요."
+        )
+        a, b, c = st.columns(3)
+        a.metric("이동 횟수", f"{len(frame)}회")
+        b.metric("중앙값", f"{minutes.median():.1f}분")
+        c.metric("최단 ~ 최장", f"{minutes.min():.1f} ~ {minutes.max():.1f}분")
+        if len(frame) >= 10:
+            deadline = st.time_input("도착하고 싶은 시각", value=pd.Timestamp("09:00").time())
+            if deadline:
+                departure = pd.Timestamp.combine(frame.iloc[0]["날짜"], deadline) - timedelta(
+                    minutes=minutes.quantile(0.9)
+                )
+                prefix = "전날 " if departure.date() < frame.iloc[0]["날짜"] else ""
+                st.write(
+                    f"지난 이동 시간의 90백분위수로 계산한 출발 시각은 {prefix}{departure:%H:%M}이에요. 실시간 교통은 반영하지 않아요."
+                )
+        index = st.selectbox(
+            "지도에서 볼 이동",
+            list(frame.index),
+            format_func=lambda i: f"{frame.at[i, '날짜']} · {frame.at[i, '출발']} → {frame.at[i, '도착']}",
+        )
+
+    with right_col:
+        st.subheader("이동 경로 지도")
+        paths = frame["path"].tolist()
+        palette = [[236, 127, 36], [0, 151, 135], [169, 93, 195], [165, 95, 60]]
+        colors = {name: palette[i % len(palette)] for i, name in enumerate(stats["경로"])}
+        layers = [
+            pdk.Layer(
+                "PathLayer",
+                [{"path": p, "rgb": colors[k]} for p, k in zip(paths, frame["경로"])],
+                get_path="path",
+                get_color="rgb",
+                width_min_pixels=3,
+            ),
+            pdk.Layer(
+                "PathLayer",
+                [{"path": paths[index]}],
+                get_path="path",
+                get_color=[37, 99, 235],
+                width_min_pixels=5,
+            ),
+            pdk.Layer(
+                "ScatterplotLayer",
+                [
+                    {"pos": paths[index][0], "rgb": [0, 150, 80]},
+                    {"pos": paths[index][-1], "rgb": [220, 60, 40]},
+                ],
+                get_position="pos",
+                get_fill_color="rgb",
+                radius_min_pixels=6,
+            ),
+        ]
+        view = pdk.data_utils.compute_view([point for path in paths for point in path], view_proportion=0.88)
+        st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=640)
+        st.caption(
+            "초록은 출발, 빨강은 도착이에요. 파란 선은 선택한 이동, 나머지는 경로별 색으로 표시했어요. 기록점 사이는 직선으로 이었어요."
+        )
+
+    st.bar_chart(frame["출발"].str[:2].value_counts().sort_index(), x_label="출발 시각", y_label="횟수")
     st.dataframe(frame.drop(columns=["path", "출발지", "도착지"]).round(1), hide_index=True)
 
 
@@ -2796,6 +2803,13 @@ def _render_visited_places_summary(rows, unresolved_count):
     st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
 
 
+def _get_cluster_settings():
+    method = st.session_state.setdefault("cluster_method", "DBSCAN")
+    radius = st.session_state.setdefault("cluster_radius_m", 2000)
+    min_points = st.session_state.setdefault("cluster_min_points", PLACE_CLUSTER_MIN_POINTS)
+    return radius, min_points, method
+
+
 def page_visited_places(section="방문 장소와 군집 분석"):
     st.title(section)
     if section != "방문 장소와 군집 분석":
@@ -2803,20 +2817,13 @@ def page_visited_places(section="방문 장소와 군집 분석"):
         if route_days is None:
             return
         stop_min_minutes = params
-        with st.expander("장소 묶기", expanded=False):
-            method = st.radio("군집 분석 방법", ["DBSCAN", "HDBSCAN"], horizontal=True,
-                              help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.")
-            distance_col, points_col = st.columns(2)
-            with distance_col:
-                radius = st.slider(
-                    "이웃 거리 (m)", 25, 2000, PLACE_CLUSTER_RADIUS_M, step=25, disabled=method == "HDBSCAN",
-                    help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
-                )
-            with points_col:
-                min_points = st.slider(
-                    "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, PLACE_CLUSTER_MIN_POINTS,
-                    help="서로 다른 체류 좌표를 기준으로 세요.",
-                )
+        radius, min_points, method = _get_cluster_settings()
+        setting_detail = (
+            f"{method} · 최소 군집 크기 {min_points}"
+            if method == "HDBSCAN"
+            else f"{method} · 이웃 거리 {radius:,}m · 최소 {min_points}점"
+        )
+        st.caption(f"장소 묶기 설정 · {setting_detail} (방문 장소와 군집 분석과 연동)")
         cluster_settings = (radius, min_points, method, section)
         job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
         if job is not None and not job.done:
@@ -2840,6 +2847,7 @@ def page_visited_places(section="방문 장소와 군집 분석"):
         st.info("불러온 파일에 경로 기록점이 없습니다.")
         return
 
+    saved_radius, saved_min_points, saved_method = _get_cluster_settings()
     left_col, right_col = st.columns([1.0, 1.35], gap="medium")
     with left_col:
         with st.container(border=True):
@@ -2849,19 +2857,28 @@ def page_visited_places(section="방문 장소와 군집 분석"):
             )
             st.session_state["stop_min_minutes"] = stop_min_minutes
         with st.expander("장소 묶기", expanded=True):
-            method = st.radio("군집 분석 방법", ["DBSCAN", "HDBSCAN"], horizontal=True,
-                              help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.")
+            method_options = ["DBSCAN", "HDBSCAN"]
+            method = st.radio(
+                "군집 분석 방법", method_options,
+                index=method_options.index(saved_method) if saved_method in method_options else 0,
+                horizontal=True,
+                help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.",
+            )
             distance_col, points_col = st.columns(2)
             with distance_col:
                 radius = st.slider(
-                    "이웃 거리 (m)", 100, 5000, 2000, step=100, disabled=method == "HDBSCAN",
+                    "이웃 거리 (m)", 100, 5000, int(max(100, min(5000, saved_radius))), step=100,
+                    disabled=method == "HDBSCAN",
                     help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
                 )
             with points_col:
                 min_points = st.slider(
-                    "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, PLACE_CLUSTER_MIN_POINTS,
+                    "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, int(saved_min_points),
                     help="서로 다른 체류 좌표를 기준으로 세요.",
                 )
+            st.session_state["cluster_method"] = method
+            st.session_state["cluster_radius_m"] = radius
+            st.session_state["cluster_min_points"] = min_points
 
     job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=(radius, min_points, method))
     results = {}
