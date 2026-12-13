@@ -895,3 +895,11 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 ### 내장 샘플 GPS만 조정
 - 사용자 요청에 따라 샘플 이동수단 선택을 되돌렸다. 기존 XGBoost와 후처리를 유지하고, 이동 중 GPS 간격을 주로 15초로 좁히면서 도로·선로 위 구간 안에서 속도 변화와 좌표 오차를 조정했다. 체류 표본과 날짜 범위는 유지했다.
 - 이 샘플은 기존 분류기 동작을 보여 주는 합성 시연용 자료다. 분류기 성능을 평가할 때는 샘플 결과를 별도 검증 데이터의 결과로 사용하지 않는다.
+
+- `REQ-2026-12-13-145` (2026-12-13 KST):
+  - 요청: `assets/`에 새로 추가된 8개 아이콘(`walk`, `run`, `bike`, `bus`, `car`, `metro`, `train`, `place`)을 앱에 반영.
+  - 반영:
+    - 8개 2048×2048 원본 아이콘의 외부 흰 배경을 투명화·여백 정렬 후 64×64 RGBA `assets/icon_{walk,run,bike,bus,car,subway,train,stop}.png`로 변환해 저장하고 `resources.py`(`RESOURCES`)에 모두 번들.
+    - `app.py` `MODE_ICON_FILES`에서 `run`→`icon_run.png`, `car`→`icon_car.png`, `train`→`icon_train.png` 등 7개 이동수단 각각에 전용 아이콘 연결.
+    - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`)·Cell 19(`resources.py`) 동기화.
+  - 검증: 8개 아이콘 `icon_data_uri()` 64×64 RGBA 투명 배경·내용 픽셀 검증, `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_map_timeline` 예외 0건.

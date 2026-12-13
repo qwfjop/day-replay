@@ -1568,12 +1568,12 @@ SAMPLES = {
 
 MODE_ICON_FILES = {
     "walk": "icon_walk.png",
-    "run": "icon_walk.png",
+    "run": "icon_run.png",
     "bike": "icon_bike.png",
     "bus": "icon_bus.png",
-    "car": "icon_bus.png",
+    "car": "icon_car.png",
     "subway": "icon_subway.png",
-    "train": "icon_subway.png",
+    "train": "icon_train.png",
 }
 
 
