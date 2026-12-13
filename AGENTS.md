@@ -949,3 +949,8 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
     - 요일×시간대 대표 장소/활동 히트맵(색상=대표 구분, 투명도=비중, 툴팁=전체 구성) + `전체 / 평일 / 주말` 전환 가능한 0~23시 평균 비율 누적 막대 그래프 추가.
     - `Day_Replay_보고서_초안.ipynb` 및 `유종혁_202691750_Day_Replay.ipynb` Cell 17(`app.py`) 동기화.
   - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_budget` 예외 0건(기본 선택·1개·0개 선택 모두 정상 동작 확인).
+
+- `REQ-2026-12-13-152` (2026-12-13 KST):
+  - 요청: `이동 경로 비교` 표에 `평균(분)`을 추가하고 `최단(분)`·`최장(분)`을 분리해 표시하며, 요약 문구를 `평균적으로 제일 빨리 가는 경로는 경로 A(몇 분)이에요.`로 간결하게 변경.
+  - 반영: `app.py` `route_stats()`에 `평균(분)`, `최단(분)`, `최장(분)` 추가, `show_trips()` 표 열 구성 및 평균 기준 요약 문구 변경, 보고서 노트북 2종 Cell 17 동기화.
+  - 검증: `py_compile`, `unittest -v test_timeline.py test_finn.py` (21/21 통과), `AppTest` `page_commute` 예외 0건 및 표 열 확인.

@@ -670,12 +670,7 @@ def show_trips(trips):
             rows = st.session_state[table_key].get("selection", {}).get("rows", [])
             st.session_state[selection_key] = stats.iloc[rows[0]]["경로"] if rows else "전체"
 
-        min_max = (
-            frame.groupby("경로")["소요 시간(분)"]
-            .agg(lambda s: f"{s.min():.1f} ~ {s.max():.1f}")
-        )
         display_stats = stats.round(1).copy()
-        display_stats["최단 ~ 최장(분)"] = display_stats["경로"].map(min_max)
         display_stats.insert(
             0,
             "색",
@@ -685,7 +680,7 @@ def show_trips(trips):
             ],
         )
         display_stats = display_stats[
-            ["색", "경로", "횟수", "중앙값(분)", "최단 ~ 최장(분)", "표준편차(분)"]
+            ["색", "경로", "횟수", "평균(분)", "중앙값(분)", "최단(분)", "최장(분)", "표준편차(분)"]
         ]
         st.dataframe(
             display_stats,
@@ -700,11 +695,9 @@ def show_trips(trips):
         )
         reliable = stats[stats["횟수"] >= 5]
         if len(reliable) > 1:
-            fastest = reliable.loc[reliable["중앙값(분)"].idxmin()]
-            stable = reliable.loc[reliable["표준편차(분)"].idxmin()]
+            fastest = reliable.loc[reliable["평균(분)"].idxmin()]
             st.write(
-                f"5회 이상 이동한 경로 중 중앙값이 가장 짧은 건 {fastest['경로']}({fastest['중앙값(분)']:.1f}분), "
-                f"소요 시간 차이가 가장 작은 건 {stable['경로']}(표준편차 {stable['표준편차(분)']:.1f}분)예요."
+                f"평균적으로 제일 빨리 가는 경로는 **{fastest['경로']}({fastest['평균(분)']:.1f}분)**이에요."
             )
         selected = st.session_state.get(selection_key, "전체")
         if selected not in {"전체", *stats["경로"]}:
@@ -916,7 +909,10 @@ def route_stats(frame):
         .agg(
             **{
                 "횟수": "size",
+                "평균(분)": "mean",
                 "중앙값(분)": "median",
+                "최단(분)": "min",
+                "최장(분)": "max",
                 "P90 (분)": lambda x: x.quantile(0.9),
                 "표준편차(분)": "std",
             }
