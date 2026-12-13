@@ -2520,7 +2520,7 @@ def render_motion(stats):
         )
 
 
-def show_cluster_map(points, height=520):
+def show_cluster_map(points, height=780):
     frame = pd.DataFrame(points)
     palette = [
         (37, 99, 235), (217, 119, 6), (16, 185, 129), (168, 85, 247), (225, 29, 72),
@@ -2587,8 +2587,20 @@ def show_cluster_map(points, height=520):
             get_icon="icon_data", get_size=14, size_min_pixels=11, size_max_pixels=16,
         ))
 
-    view = pdk.data_utils.compute_view(frame[["lon", "lat"]].to_numpy())
-    view.zoom = min(view.zoom, 15)
+    focus_df = frame[frame["cluster"] >= 0]
+    if focus_df.empty:
+        focus_df = frame
+    if len(focus_df) >= 10:
+        lo_lon, hi_lon = focus_df["lon"].quantile([0.05, 0.95])
+        lo_lat, hi_lat = focus_df["lat"].quantile([0.05, 0.95])
+        trimmed = focus_df[
+            (focus_df["lon"] >= lo_lon) & (focus_df["lon"] <= hi_lon)
+            & (focus_df["lat"] >= lo_lat) & (focus_df["lat"] <= hi_lat)
+        ]
+        if not trimmed.empty:
+            focus_df = trimmed
+    view = pdk.data_utils.compute_view(focus_df[["lon", "lat"]].to_numpy(), view_proportion=0.88)
+    view.zoom = min(15.5, view.zoom + 1.2)
     st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view), height=height)
 
 
@@ -2732,32 +2744,195 @@ def page_budget():
     page_visited_places("시간 사용 분석")
 
 
+@st.fragment(run_every=1.5)
+def _watch_geocode_progress(job, initial_completed):
+    completed, total, _, _, done = job.snapshot()
+    if not done:
+        st.caption(f"장소명을 가져오고 있어요. {completed}/{total}")
+    if done or completed > initial_completed:
+        st.rerun()
+
+
+def _render_visited_places_summary(rows, unresolved_count):
+    top_visited = rows[0]
+    top_stay = max(rows, key=lambda row: (row["총 체류 시간 (분)"], row["방문 횟수"]))
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        with st.container(border=True):
+            st.metric("가장 자주 방문한 장소", top_visited["장소명"], delta=f"{top_visited['방문 횟수']}회", delta_color="off")
+    with c2:
+        with st.container(border=True):
+            st.metric("가장 오래 머문 장소", top_stay["장소명"], delta=f"{top_stay['총 체류 시간 (분)']:.1f}분", delta_color="off")
+    with c3:
+        with st.container(border=True):
+            st.metric("고유 방문 장소 수", f"{len(rows)}곳")
+
+    st.subheader("방문 횟수 상위 장소")
+    st.caption("막대나 표의 장소명을 누르면 OpenStreetMap이 새 탭에서 열려요.")
+    top_df = pd.DataFrame(rows[:10]).drop(columns=["_key"])
+    chart = alt.Chart(top_df).mark_bar().encode(
+        x=alt.X("방문 횟수:Q", title="방문 횟수", scale=alt.Scale(domain=[0, max(1, int(top_df["방문 횟수"].max()))])),
+        y=alt.Y("장소명:N", title="장소명", sort="-x"),
+        href=alt.Href("지도 링크:N"),
+        tooltip=[
+            alt.Tooltip("장소명:N", title="장소명"),
+            alt.Tooltip("방문 횟수:Q", title="방문 횟수"),
+            alt.Tooltip("총 체류 시간 (분):Q", title="총 체류 시간 (분)"),
+            alt.Tooltip("방문 일수:Q", title="방문 일수"),
+        ],
+    ).properties(
+        height=max(220, len(top_df) * 34),
+        usermeta={"embedOptions": {"loader": {"target": "_blank"}}},
+    )
+    st.altair_chart(chart, width="stretch")
+
+    headers = ("순위", "장소명", "방문 횟수", "총 체류 시간 (분)", "평균 체류 (분)", "방문 일수", "최근 방문일")
+    table_rows = ["<thead><tr>" + "".join(f"<th>{title}</th>" for title in headers) + "</tr></thead>"]
+    table_rows.append("<tbody>")
+    for rank, row in enumerate(rows, start=1):
+        name = escape(row["장소명"])
+        url = escape(row["지도 링크"], quote=True)
+        link = f'<a href="{url}" target="_blank" rel="noopener noreferrer">{name}</a>'
+        values = (
+            rank, link, row["방문 횟수"], f"{row['총 체류 시간 (분)']:.1f}",
+            f"{row['평균 체류 (분)']:.1f}", row["방문 일수"], escape(row["최근 방문일"]),
+        )
+        table_rows.append("<tr>" + "".join(f"<td>{value}</td>" for value in values) + "</tr>")
+    table_rows.append("</tbody>")
+    st.html("<table>" + "".join(table_rows) + "</table>")
+    if unresolved_count:
+        st.caption(f"장소명을 찾지 못한 체류 기록 {unresolved_count}건도 좌표로 묶었어요.")
+    st.caption("출처 · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)")
+
+
 def page_visited_places(section="방문 장소와 군집 분석"):
     st.title(section)
-    route_days, _, _, params = render_analysis_controls(show_day_picker=False)
-    if route_days is None:
+    if section != "방문 장소와 군집 분석":
+        route_days, _, _, params = render_analysis_controls(show_day_picker=False)
+        if route_days is None:
+            return
+        stop_min_minutes = params
+        with st.expander("장소 묶기", expanded=False):
+            method = st.radio("군집 분석 방법", ["DBSCAN", "HDBSCAN"], horizontal=True,
+                              help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.")
+            distance_col, points_col = st.columns(2)
+            with distance_col:
+                radius = st.slider(
+                    "이웃 거리 (m)", 25, 2000, PLACE_CLUSTER_RADIUS_M, step=25, disabled=method == "HDBSCAN",
+                    help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
+                )
+            with points_col:
+                min_points = st.slider(
+                    "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, PLACE_CLUSTER_MIN_POINTS,
+                    help="서로 다른 체류 좌표를 기준으로 세요.",
+                )
+        cluster_settings = (radius, min_points, method, section)
+        job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
+        if job is not None and not job.done:
+            _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
+        else:
+            _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
         return
-    stop_min_minutes = params
-    with st.expander("장소 묶기", expanded=section == "방문 장소와 군집 분석"):
-        method = st.radio("군집 분석 방법", ["DBSCAN", "HDBSCAN"], horizontal=True,
-                          help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.")
-        distance_col, points_col = st.columns(2)
-        with distance_col:
-            radius = st.slider(
-                "이웃 거리 (m)", 25, 2000, PLACE_CLUSTER_RADIUS_M, step=25, disabled=method == "HDBSCAN",
-                help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
+
+    ensure_data_loaded()
+    segments = st.session_state["active_segments"]
+    errors = st.session_state["active_errors"]
+    for error in errors:
+        st.warning(error)
+    if not segments:
+        st.info("불러온 위치 기록이 없습니다. **홈**에서 샘플 기록을 선택하거나 GPX·Google 타임라인 JSON을 올려 주세요.")
+        return
+
+    route_days = split_route(segments)
+    dates = get_sorted_days(route_days)
+    if not dates:
+        st.info("불러온 파일에 경로 기록점이 없습니다.")
+        return
+
+    left_col, right_col = st.columns([1.0, 1.35], gap="medium")
+    with left_col:
+        with st.container(border=True):
+            stop_min_minutes = st.slider(
+                "최소 체류 시간 (분)", 1, 10, st.session_state["stop_min_minutes"], 1,
+                help="GPX에서 반경 30 m 안에 이 시간 이상 머무르면 체류 지점으로 표시합니다.",
             )
-        with points_col:
-            min_points = st.slider(
-                "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, PLACE_CLUSTER_MIN_POINTS,
-                help="서로 다른 체류 좌표를 기준으로 세요.",
-            )
-    cluster_settings = (radius, min_points, method, section)
-    job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=cluster_settings[:3])
-    if job is not None and not job.done:
-        _render_live_visited_places(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
-    else:
-        _render_visited_places_body(route_days, stop_min_minutes, job, disabled_msg, cluster_settings)
+            st.session_state["stop_min_minutes"] = stop_min_minutes
+        with st.expander("장소 묶기", expanded=True):
+            method = st.radio("군집 분석 방법", ["DBSCAN", "HDBSCAN"], horizontal=True,
+                              help="DBSCAN은 직접 정한 거리로, HDBSCAN은 주변 점의 밀도에 따라 장소를 묶어요.")
+            distance_col, points_col = st.columns(2)
+            with distance_col:
+                radius = st.slider(
+                    "이웃 거리 (m)", 25, 2000, PLACE_CLUSTER_RADIUS_M, step=25, disabled=method == "HDBSCAN",
+                    help="값을 높이면 캠퍼스처럼 떨어져 있는 건물들도 한 장소로 묶기 쉬워요.",
+                )
+            with points_col:
+                min_points = st.slider(
+                    "최소 점 수" if method == "DBSCAN" else "최소 군집 크기", 2, 15, PLACE_CLUSTER_MIN_POINTS,
+                    help="서로 다른 체류 좌표를 기준으로 세요.",
+                )
+
+    job, disabled_msg = ensure_geocode_job(route_days, stop_min_minutes, settings=(radius, min_points, method))
+    results = {}
+    completed = 0
+    done = True
+    if job is not None:
+        completed, _, results, _, done = job.snapshot()
+
+    cluster_points = []
+    visits = defaultdict(list)
+    rows, unresolved_count = aggregate_place_visits(
+        route_days, stop_min_minutes, results, cluster_points=cluster_points,
+        cluster_radius_m=radius, cluster_min_points=min_points, method=method, visits=visits,
+    )
+
+    with left_col:
+        if job is not None and not done:
+            _watch_geocode_progress(job, completed)
+        if disabled_msg:
+            st.caption(disabled_msg)
+        if not rows:
+            st.info("체류 시간이 충분한 GPS 기록이 없어요.")
+            return
+        point_count = sum(len(seg) for day in route_days.values() for seg in day)
+        stay_count = sum(map(len, visits.values()))
+        st.write(f"기록 {point_count:,}점 → 체류 구간 {stay_count:,}개 → {method} 입력 {len(cluster_points):,}점")
+        st.caption(
+            f"GPS 기록에서 반경 30m 안에 {stop_min_minutes:g}분 이상 머문 구간을 찾아요. "
+            "기록이 10분 넘게 끊기면 구간을 나눠요. "
+            "한 번 머물 때 시간순으로 최대 5점을 뽑고 소수점 다섯째 자리까지 같은 좌표는 한 번만 써요."
+        )
+        clusters = [row for row in rows if isinstance(row["_key"], int)]
+        st.caption(f"여러 좌표를 묶은 장소 {len(clusters)}곳 · 전체 {len(rows)}곳")
+
+        st.subheader("묶인 장소별 방문 기록")
+        if not clusters:
+            st.caption("이번 기록에서 여러 점이 한 장소로 묶인 곳은 없어요.")
+        else:
+            with st.container(height=460, border=False):
+                for row in clusters:
+                    with st.container(border=True):
+                        st.text(row["장소명"])
+                        if row["지역"]:
+                            regions = " · ".join(row["지역"])
+                            label = "걸쳐 있는 지역" if len(row["지역"]) > 1 else "지역"
+                            st.caption(f"{label} · {regions}")
+                        st.write(
+                            f"방문 {row['방문 횟수']}회 · 총 체류 {row['총 체류 시간 (분)']:g}분 · "
+                            f"중복을 뺀 표본 {row['체류 좌표 수']}개"
+                        )
+
+    with right_col:
+        st.subheader(f"체류 지점 지도 ({method})")
+        st.markdown(
+            "색상: 군집 구분 · ● 군집(채운 원) · ◌ 노이즈(점선 원)"
+            if method == "HDBSCAN"
+            else "색상: 군집 구분 · ● 핵심점(채운 원) · ○ 경계점(테두리 원) · ◌ 노이즈(점선 원)"
+        )
+        show_cluster_map(cluster_points, height=780)
+        st.caption("색 테두리는 같은 군집의 점을 감싼 범위예요.")
+
+    _render_visited_places_summary(rows, unresolved_count)
 
 
 def show_bar_chart(data, category, value, height):
