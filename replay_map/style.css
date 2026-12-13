@@ -25,6 +25,11 @@
 
 .replay-map.is-drawing { touch-action: none; }
 
+.replay-time .replay-label,
+.replay-time .replay-bands,
+.replay-time input,
+.replay-time .replay-ticks { display: none; }
+
 @media (max-width: 600px) {
   .replay-map { height: clamp(340px, 56vh, 465px); }
 }

@@ -686,3 +686,9 @@ GeoLife 이동수단 분류 실험을 위해 `train_geolife_transport_model_cola
 - 사용자가 **지도와 타임라인** 화면을 Google Maps 타임라인(웹 버전) 스타일로 개편해 달라고 요청했고, 계획 확인을 통해 다른 분석 페이지는 유지하고 월별 클릭 가능 막대 그래프와 1줄 요약 + 접이식 이동 흐름 구성을 확정했다.
 - `app.py`에 `month_bar_data`, `month_bars_component`(`day_replay_month_bars`), `timeline_rail_component`(`day_replay_timeline`)를 추가했다. 왼쪽 패널 상단에 `최신일` 버튼·`⚙️` 최소 체류 시간 팝오버·연/월/일 선택·월별 일간 이동 거리 파란 막대(클릭 시 날짜 이동)·1줄 요약 지표를 두고, 아래에 스크롤 가능한 세로 레일 타임라인(체류 장소 카드 + 이동수단 색 레일 커넥터, 클릭 시 지도 포커스/해제)을 배치했다. 오른쪽에는 OpenLayers 지도를 바로 띄우고 아래에 접이식 `📈 이동 흐름`과 미분류 구간 표를 두었다.
 - `test_timeline.py`에 `month_bar_data` 단위 테스트를 추가했다. `computing` 환경에서 `py_compile`, `unittest -v test_timeline.py test_finn.py`(23/23 통과), `AppTest.from_string`으로 `page_map_timeline` 예외 없음 확인 후 `qwfjop/day-replay`의 `main`에 푸시한다. 배포 화면 브라우저 확인, 보고서 작성, ZIP 패키징 및 eTL 제출이 남아 있다.
+
+### REQ-2026-12-13-104 — 세로 시간축(gtl-list 왼쪽) 이동 및 타임라인 레일·이동 아이콘 원 제거
+
+- REQ-2026-12-13-103의 후속 요청으로, `replay-time`을 세로 형태로 바꿔 `gtl-list` 왼쪽에 배치하고, `gtl-rail` 세로선과 이동 구간 아이콘(`gtl-badge`) 주변 원·테두리를 제거했다.
+- `app.py`의 `timeline_rail_component`를 2열(`.gtl-shell`: 왼쪽 56px 세로 `.vtime` + 오른쪽 `.gtl-list`)로 구성해 00:00~24:00 세로 활동 띠와 슬라이더를 두고, 드래그 시 브라우저 `window` 커스텀 이벤트(`day-replay:time`)로 OpenLayers 지도 커서를 실시간 동기화하도록 연결했다. `.gtl-rail::before`와 `.gtl-item.is-move .gtl-badge`의 원·테두리를 제거해 체류 지점 배지와 깔끔한 이동 아이콘만 남겼다.
+- `replay_map/app.js`에 `day-replay:time` 리스너를 추가하고 `replay_map/style.css`에서 지도 아래 중복 가로 슬라이더를 숨긴 뒤 두 파일을 `app.py`의 `RESOURCES`에 재압축 반영했다. `node --check`, `py_compile`, `unittest -v test_timeline.py test_finn.py`(23/23 통과), `AppTest`를 확인하고 `qwfjop/day-replay`의 `main`에 푸시한다.

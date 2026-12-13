@@ -268,6 +268,13 @@ function mount(root, setTrigger) {
 
   const resize = new ResizeObserver(() => map.updateSize());
   resize.observe(mapEl);
+  const onExternalTime = event => {
+    const detail = event?.detail;
+    if (!data || !detail || detail.dayKey !== data.dayKey) return;
+    slider.value = detail.second;
+    position(true);
+  };
+  window.addEventListener("day-replay:time", onExternalTime);
   return {
     update(next) {
       const old = data;
@@ -299,6 +306,7 @@ function mount(root, setTrigger) {
       }
     },
     destroy() {
+      window.removeEventListener("day-replay:time", onExternalTime);
       resize.disconnect();
       map.dispose();
     },

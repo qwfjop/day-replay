@@ -1412,16 +1412,76 @@ def month_bars_component():
 def timeline_rail_component():
     return st.components.v2.component(
         "day_replay_timeline",
-        html='<div class="gtl-list" role="list" aria-label="일간 타임라인"></div>',
+        html="""
+        <div class="gtl-shell">
+          <div class="vtime" aria-label="한국 시간">
+            <output class="vtime-clock">00:00</output>
+            <div class="vtime-body">
+              <div class="vtime-ticks" aria-hidden="true">
+                <span>00</span><span>06</span><span>12</span><span>18</span><span>24</span>
+              </div>
+              <div class="vtime-track">
+                <div class="vtime-bands" aria-hidden="true"></div>
+                <input class="vtime-slider" type="range" min="0" max="86400" step="1" value="0" aria-label="기록 시각">
+              </div>
+            </div>
+          </div>
+          <div class="gtl-list" role="list" aria-label="일간 타임라인"></div>
+        </div>
+        """,
         css="""
+        .gtl-shell {
+          display: grid; grid-template-columns: 56px 1fr; gap: 8px;
+          align-items: stretch; font-family: system-ui, -apple-system, sans-serif;
+          color: #202124;
+        }
+        .vtime {
+          height: 62vh; background: #ffffff; border: 1px solid #e0e3e7;
+          border-radius: 10px; padding: 8px 4px;
+          display: flex; flex-direction: column; align-items: center; gap: 6px;
+          box-sizing: border-box;
+        }
+        .vtime-clock {
+          font-size: 11px; font-weight: 650; color: #202124;
+          font-variant-numeric: tabular-nums;
+        }
+        .vtime-body {
+          flex: 1; display: flex; align-items: stretch; justify-content: center;
+          gap: 4px; width: 100%; min-height: 0;
+        }
+        .vtime-ticks {
+          display: flex; flex-direction: column; justify-content: space-between;
+          font-size: 10px; color: #5f6368; font-variant-numeric: tabular-nums;
+          padding: 2px 0;
+        }
+        .vtime-track {
+          position: relative; width: 18px; height: 100%;
+          display: flex; justify-content: center;
+        }
+        .vtime-bands {
+          position: absolute; top: 0; bottom: 0; left: 50%;
+          width: 8px; transform: translateX(-50%);
+          border-radius: 6px; background: #e3eaf1;
+          overflow: hidden; pointer-events: none;
+        }
+        .vtime-bands i {
+          position: absolute; left: 0; right: 0;
+          background: #376add; min-height: 2px;
+        }
+        .vtime-bands i.stay { background: #495057; }
+        .vtime-slider {
+          position: relative; z-index: 2;
+          width: 18px; height: 100%; margin: 0;
+          writing-mode: vertical-lr; direction: ltr;
+          accent-color: #087e70; cursor: pointer; background: transparent;
+        }
         .gtl-list {
           max-height: 62vh; overflow-y: auto;
           background: #ffffff; border: 1px solid #e0e3e7;
-          border-radius: 10px; font-family: system-ui, -apple-system, sans-serif;
-          color: #202124;
+          border-radius: 10px; color: #202124;
         }
         .gtl-item {
-          display: grid; grid-template-columns: 44px 1fr auto;
+          display: grid; grid-template-columns: 40px 1fr auto;
           align-items: stretch; gap: 8px;
           width: 100%; border: none; border-bottom: 1px solid #f1f3f4;
           background: transparent; text-align: left;
@@ -1432,30 +1492,20 @@ def timeline_rail_component():
         .gtl-item:hover { background: #f8f9fa; }
         .gtl-item.is-selected { background: #e8f0fe; }
         .gtl-rail {
-          position: relative; display: flex;
-          align-items: center; justify-content: center;
-          min-height: 54px;
+          display: flex; align-items: center; justify-content: center;
+          min-height: 50px;
         }
-        .gtl-rail::before {
-          content: ""; position: absolute; top: 0; bottom: 0; left: 50%;
-          width: 4px; transform: translateX(-50%);
-          background: var(--rail-color, #1a73e8);
-        }
-        .gtl-item:first-child .gtl-rail::before { top: 50%; }
-        .gtl-item:last-child .gtl-rail::before { bottom: 50%; }
-        .gtl-badge {
-          position: relative; z-index: 1;
+        .gtl-item.is-stop .gtl-badge {
           width: 28px; height: 28px; border-radius: 50%;
           display: flex; align-items: center; justify-content: center;
           font-size: 14px; background: #ea4335; color: #fff;
           box-shadow: 0 1px 2px rgba(0,0,0,0.18);
         }
-        .gtl-item.is-move .gtl-rail { min-height: 44px; }
+        .gtl-item.is-move .gtl-rail { min-height: 40px; }
         .gtl-item.is-move .gtl-badge {
-          width: 22px; height: 22px; font-size: 12px;
-          background: #ffffff; color: #3c4043;
-          border: 2px solid var(--rail-color, #1a73e8);
-          box-shadow: none;
+          display: flex; align-items: center; justify-content: center;
+          font-size: 16px; color: #3c4043;
+          background: transparent; border: none; box-shadow: none;
         }
         .gtl-body {
           display: flex; flex-direction: column; justify-content: center;
@@ -1477,9 +1527,44 @@ def timeline_rail_component():
         }
         """,
         js="""
+        function formatClock(sec) {
+          const s = Math.max(0, Math.min(86400, Math.floor(sec || 0)));
+          const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+          const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+          return `${hh}:${mm}`;
+        }
         export default function render({parentElement, data, setTriggerValue}) {
           const list = parentElement.querySelector(".gtl-list");
+          const bandsEl = parentElement.querySelector(".vtime-bands");
+          const slider = parentElement.querySelector(".vtime-slider");
+          const clockEl = parentElement.querySelector(".vtime-clock");
           if (!list || !data || !Array.isArray(data.items)) return;
+
+          if (bandsEl && slider && clockEl) {
+            bandsEl.textContent = "";
+            for (const [lo, hi, stay, color] of (data.bands || [])) {
+              const band = document.createElement("i");
+              if (stay) band.className = "stay";
+              if (color) band.style.background = color;
+              band.style.top = `${lo / 864}%`;
+              band.style.height = `${Math.max(0.25, (hi - lo) / 864)}%`;
+              bandsEl.appendChild(band);
+            }
+            slider.disabled = !data.hasTime;
+            if (slider.dataset.dayKey !== data.dayKey) {
+              slider.dataset.dayKey = data.dayKey || "";
+              slider.value = String(data.first ?? 0);
+            }
+            clockEl.textContent = formatClock(Number(slider.value));
+            slider.oninput = () => {
+              const sec = Number(slider.value);
+              clockEl.textContent = formatClock(sec);
+              window.dispatchEvent(new CustomEvent("day-replay:time", {
+                detail: { dayKey: data.dayKey, second: sec },
+              }));
+            };
+          }
+
           const selected = data.selected || "";
           list.textContent = "";
           for (const item of data.items) {
@@ -1487,7 +1572,6 @@ def timeline_rail_component():
             btn.type = "button";
             btn.className = "gtl-item " + (item.kind === "stop" ? "is-stop" : "is-move")
               + (item.id === selected ? " is-selected" : "");
-            btn.style.setProperty("--rail-color", item.color || "#1a73e8");
 
             const rail = document.createElement("div");
             rail.className = "gtl-rail";
@@ -1517,6 +1601,13 @@ def timeline_rail_component():
             btn.appendChild(body);
             btn.appendChild(time);
             btn.addEventListener("click", () => {
+              if (slider && clockEl && item.second !== null && item.second !== undefined) {
+                slider.value = String(item.second);
+                clockEl.textContent = formatClock(item.second);
+                window.dispatchEvent(new CustomEvent("day-replay:time", {
+                  detail: { dayKey: data.dayKey, second: item.second },
+                }));
+              }
               const nextVal = item.id === selected ? "" : item.id;
               setTriggerValue("pick", nextVal);
             });
@@ -2426,13 +2517,14 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
                 "id": f"stop:{index}",
                 "kind": "stop",
                 "icon": "📍",
-                "color": "#1a73e8",
                 "title": title,
                 "subtitle": subtitle,
                 "time": f"{stop.start:%H:%M}–{stop.end:%H:%M}",
+                "second": seconds_of_day(stop.start),
             },
         ))
-    for index, leg in enumerate(flat_legs(stats)):
+    legs = flat_legs(stats)
+    for index, leg in enumerate(legs):
         mins = max(1, round((leg.end - leg.start).total_seconds() / 60.0))
         parts = leg.label.split(" ", 1)
         icon = parts[0] if len(parts) == 2 else "〰️"
@@ -2443,10 +2535,10 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
                 "id": f"leg:{index}",
                 "kind": "leg",
                 "icon": icon,
-                "color": MODE_COLORS.get(leg.mode, "#1a73e8"),
                 "title": f"{mode_name} · {leg.distance_m / 1000:.1f} km · {mins}분",
                 "subtitle": f"평균 {leg.speed_kmh:.0f} km/h",
                 "time": f"{leg.start:%H:%M}–{leg.end:%H:%M}",
+                "second": seconds_of_day(leg.start),
             },
         ))
     for index, segment in enumerate(day_segments):
@@ -2465,13 +2557,27 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
                 "id": f"track:{index}",
                 "kind": "track",
                 "icon": icon,
-                "color": "#5f6368",
                 "title": f"{transport} · {label} {index + 1}",
                 "subtitle": f"기록점 {len(segment)}개",
                 "time": duration,
+                "second": seconds_of_day(first) if first else None,
             },
         ))
     events.sort(key=lambda event: event[0] or datetime.max.replace(tzinfo=SEOUL))
+
+    bands = []
+    all_seconds = []
+    for index, segment in enumerate(day_segments):
+        times = [seconds_of_day(point.timestamp) for point in segment if point.timestamp]
+        if not times:
+            continue
+        all_seconds.extend(times)
+        if segment[0].kind == "path" and not stats.legs.get(index):
+            bands.append([min(times), max(times), False, None])
+    bands.extend([seconds_of_day(leg.start), seconds_of_day(leg.end), False, MODE_COLORS[leg.mode]] for leg in legs)
+    bands.extend([seconds_of_day(stop.start), seconds_of_day(stop.end), True, None] for stop in stats.stops)
+    first_second = min(all_seconds) if all_seconds else 0
+    day_key = f"{dataset_key()}:{day}:{[(stop.start.isoformat(), stop.end.isoformat()) for stop in stats.stops]}"
 
     key = timeline_selection_key(day)
     if not events:
@@ -2485,7 +2591,14 @@ def _render_timeline_body(day, day_segments, stats, job, disabled_msg):
             current = None
         rail_res = timeline_rail_component()(
             key=f"rail-{key}",
-            data={"items": items, "selected": current or ""},
+            data={
+                "items": items,
+                "selected": current or "",
+                "bands": bands,
+                "first": first_second,
+                "hasTime": bool(all_seconds),
+                "dayKey": day_key,
+            },
             on_pick_change=lambda: None,
         )
         if rail_res and "pick" in rail_res and rail_res["pick"] is not None:
@@ -9472,8 +9585,19 @@ RESOURCES = {
         b"D8BJwxL0920AAfwLxzEAALZl5hixxGf7AgAAAAAEWVo="
     ),
     "style.css": (
-        b"/Td6WFoAAATm1rRGAgAhARQAAAD/5+wJ4AdMA0tdABcciKcz2mrOTkfpQOZLXpyfvdJGOrA5P54GHht4EUMZW5nOsz7FeBqYho7HkDK2N23GZ/xU9WRfVtwHrJdSQk9/xPrE+kNd/eDWATw6B9b3YMlQLeC2n/0VucJ37q4Ex/NkhwJ6dExbYGwcaYhbHpri7y2t0BJPVnKCkp+3iqCzlPUusgTwMKNDGw0qSgeOzlpxm53/MV73SWJIJSAMmH7Z/2VfXlJEffR0CC8mnS+Knw4QOi8do6Nkt6WFeaYHBSQCG++Gpco67ZEmmX/cEu6lAfeVZK3kGBv4qoKN91z7AiLHX4/3fUOGcVb26FEoz/G3EQQJ7pQs4HdP0fz84BZ6Rb4z9ZOplNr9YolCIZM6i065wNmonMQB/d3a51l5cIStZXdM3jr7PqYfvG5VQX38tD9p77MwvbVsV4E2Y8ueTgcI3dMMl+yzONVGG6ieftWEJ/Da4CDBm4TKX1LGYlJ3M0vpv/lP3tJeJhkZYKhAq6yEMm68ijf67M9Hx9rNBA2cVpozrdA7DVcjXf91EUTi21CbRdvpRcVVwF75NiY39ruDVgupiS6yoZBDf6ISA8qF3oSWTomuSnGMJzTPGkflobBf0OvghhGmyy7R7wFsqPpTwo1PtyFB+cTpBtJ/pHFdAzSM6PdvNo74OR50hd55i39l+tvvtrCAvFxdLgAB8YhZEv+iq7X7BpPpfyMaQ39ytJTmoNbEslGy6PB+3N8FshqJnWP2Hg8RCwWJic3WLqQpp+1xPIFmr+YK8074BzXgtm5eJH0h41+B89Xo3RRaZYGSFt+PEE7WJ/cR82BAAI7P9K9yLAcuh2r9DZDwrXPRGMscvvODEcQRuQ1lG++UlHd0nkK417OYvHb5UoI8z70/YNiES7JjZcE1rf+BROUWkASTzHAgeclZm8y0+BnEbRCvlvZMqkwwF4ehIRzUouVqVGj1bRVu3k/1PNTeP71J6TbhTFoxSiIMOJ4TOz3/"
-        b"WDeMdWbWoYaoSInI+aRDW4a8P/fJer3IxauV8YFqK1BapJTxWiY3QgyzR/cPiL1uQG8B3ixrUwUNIrh1s5irAkumOEJaAA6gdzP+JVJXEMhRV6x8UonP7RBvyRfsat6ii9BqydI+cD8nAAAAwDiFIvQwHSkAAecGzQ4AAJYR7cmxxGf7AgAAAAAEWVo="
+        "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4AfHA0pdABcciKcz2mrOTkfpQOZLXpyfvdJGOrA5R9ImzF/5drSmzuEcFEwbDTk0"
+        "3Tg4+Ti76PTx9WgRvdskx23+GcDhd6OeWwMsAsAInbwdwKLPgmTOESg014bxyQAaokZ8KV4achRpU0iXubgmiljc9W2BvRT+"
+        "fuSJs8bMjYOY5Ak3SiUgdK8eaRdmK0NWEZi4H8F2TdCu4gAK5XRQcEArLK5BVVH/9jUTxHTP43vbLLsriAfqJ6nWgxKMXIGz"
+        "459AcaU3+ZJalu+5wRvmJcFp05a/gIL5LsNgRk15G0jHP5XN8zSYP0bVPa/DL9ho3iLo+hY+O7QQjTP500AVGqea2gGOhEM7"
+        "UKWmj6dpoFa6F/niCp8za/gKCGWKZwYXlBGmBQK40L7pxpOhqAHwfcOMpYkg5NYGl+OYzZVMP1i6jW8LWoqdlmE4sSB8hpgl"
+        "qpZ43zoyotOXgvroVTwLHDe1Jh5rc0Bv+iKqB4RRIU1rjSbMwzS+6nQV+bjw14QpXOxFrLUIUkKMxmR4usYoIIxhNNKz3lXL"
+        "CqhOLyys6qHzSDpRaIh5LIF5R8WHjrK4js2ncyEUvreJTf2ma5EOVZlk8WHmC2KkY8eX6TFDjubjuROm7/mR16HF0Isz0ooG"
+        "detThXxF7GAKS46QHdpO532CrdTQ79Y5k3NQPeIJK5svO0KPKafmv7zNrNWL9/9lxqWnT3J5HOAsa0BcqmwTUxM7horFGEiY"
+        "506nsJRa/aBrK3PjImJvAMOyVL4Y/qUmiQpn5VqjVzarHsHS4jdiAG2iACfTllQ+WtjMfUIg4eD+scNDvmJsrcqOXt9a1Sdi"
+        "0tvU5ZkZHW1BzXUcfVLsKH9rn1YuKP9HvdD7Uz7P6OF7Bmt/B0wLD8724T5Xra44OzEaPsnX2LFEcjpdFo9z0XZFQxgLZ3R6"
+        "p7cqYikI05EZc7vOdis5MjUlUJNxOG95bEAW27etwy4Z71fajQ9q/Vf0Nws7map88on9SXupWZdMZgz6e272eyrFDHQ0JEzK"
+        "gTCOZQFhX5czyQ08YeHJHOJgvqtUPLdfhP8EEbEf82KqN6n3cPo4JEVys/ts9fnzrAVxVwVaLKY4vVkakUeNGhXke/AXlibB"
+        "Szoo61O8iGg7AAAAnInAkWqFkvkAAeYGyA8AADZYrTSxxGf7AgAAAAAEWVo="
     ),
     "ol.js": (
         b"/Td6WFoAAATm1rRGAgAhARQAAAD/5+wJ44Hd8ABdADsYSqYnxzdPwcwfV9bIPLA/KosoW5Bk5m6ZJ/Z4eXpJDGS1aBG5kFlPiChudtv4ey3vELoxg7FnT+N14cLG15RjMhDHfQepChKY67BQ/9cSEA8rNsiv39uCgPEyk3R4xvFOoqeKhK2nWyuAMLOyd37D2X3rBgYXk6qQCige8LlNsJxRaU/91bXJ9PWcfYdC5v6VMALFBQOBGZ2Nl6L6Eh5G3bgdXF9Z1dDwutCKwkCmbOFf2J5XMezi+izBviIPFN5E1fYtoO4Q4fssIJIGGSK6VxFdscdNCYhFN9ctlJWstKP02cuO40UGRwxecnjkEgp4VPTHBMwJTC4yC0WxqTTCnIlKlDtyQyZJ2TFFlSFFSqN5R2rWwFMnKzXQLwm85RX/dM/9DGf6q/Z5dVR/OqoSKU4mnipEA6KaOoIwLIH4MblSenAOiEvppYszFqwFaCeT2x1UbIaGUtZqCW0t5sJPBFH/TgKQUCHjrGuJWJrk8WjeQM2ienCsx7nm3UGG2aKmudJsZ6gipR8HUIz1oU8rfHymlFSmtIx4Grj1kyc/bLQjgzKiCfDGOEvyRM7ck7PsroyCmtQYevwfIrepWqBLmnzVsWerObgHi4V9G4P5U+Bn0ZBt8TFBrvXcsOzdNkndHASldJnqLe+W+31JbadevJ7kSm1+07LHNNMtq5BZVp4SiIp+Kk8DpLt11soAXqGdoQbcKeKOZho0ubxfADpR6x9qvxsyxcW9wZJdmfgKXHViLTmgWc89YzxylmDxDqWi9m2s8hjbosT2wEQaEzcNxYkfL8wbdL3vQolub10cRmBm4JAVin2jmr9sVgaMH0xW1V5pHxts5siUyvBVrrlihMqugqWFu7BeAGs4JY7lDHJf9MendhuUp0xvoR0E9ZDUeBf9mcPzAa1RX1Ddpi0OlI6jACRGdQSgkX8Xb9p+5b8wuSUgFuJFJpXdqd9nz66/2Ro8HF1seVYjLkeiGshb"
@@ -9796,12 +9920,63 @@ RESOURCES = {
         b"w1eevG9KWyvMhHNK7f0FCk+S0Z/ej81RPTnKIHCz3M8wAEE8WzRRsVSHzj/U1a8Lsxq66QZQvcLZ1sJ5KAFRKFBKcK6xhHPDstc8zinGMs4IgXxcEXzm/K1dZXiPeGsfpPiQfjuD4BE5IG6GV59aHMd6IJRZIHxO0nVXhSMEJwpgkmtB1RRpzI/+M9Zq8cEX6fdtUTVQaZU7ihr/llG+JfI+6EVQ+fkKU25LqiLXT9xBTTFM9nAbKXhCza9a6vojXHSfX0gjYdBIxksJq4Ds4Vqc+9e5W8mVtX6Gmm3lIJDelQiBLuoC9uEGj5grNVaVuEw8adLJDfaiURg2tPEUOjXbvGYfskY3Gk3I/YXj1keyoWiLU7XIxe/uOOlnBu/dDYIeOlnLCIeVBIjFW0xbmrVl1ujzShNoUVTIuTScIj8eY0uv9yTHIbSnSUwW1zcVeFZJiypFYkXcC3YWwm6DtkTctrSDzKB80PSjfxVYL69H/2SgyfyuShg5dZX1fJ6j0fylLnOAE+CcZ6XmXbgNc+LigRqswooUTr7k8TgBbe3TzDSsTOXaT4/rjgb/6sNr7tZvJsScvYtAnWj8bSs/px0JBm+UBDEqATOlD2ARhMR/5T009U11ghTK4/9cxOnoR0N+O4o6vk3iFMbe8VuGoyiHFVXTG63gJ4i1k/KUQFq06A5GPAnIlm77B8lf4y5gra4Jlhp3UbGgbRPKwRVNLm12OH8v+/NtzGh+6sw0ge5ogHs6VgTIE7sIiVV4Xn5CJ1TH6E7QMDa6fUnB2ABHOKLzhVrfL4KTyeaEZSIruMn2RU7yRJxqNMmOtwl3mN2mzGVCCZTiAzGrDv49X2HMaJFkaz9yYxZrwWeIyPb+7iBL4x6XLHEzvGMgW5Vtp8ymMrOPGb04OiDg3q17jDYdpZjHh1ySgvVDbQ8pyS76yn+P62AUE+ad73bES1cNXhK5U+FkIq4qdz9sAAAAe5Nxe8x9jo4AAdjzDpStQa+0GzKxxGf7AgAAAAAEWVo="
     ),
     "app.js": (
-        b"/Td6WFoAAATm1rRGAgAhARQAAAD/5+wJ4DCqD81dADGbyhnGNhe8jvUULDEJEafgboMdnF73Ro7Hp9oYPCDj1jwlJhrpf1K1Uka1EXEqI3bMAVbyL+apR/21NY7KO8p5vrlilt+YlxuzF8nPJvKuxu7Og4TLi/1FqbLOsujo1btUK8dmMUsQHCykW3cL0GKoLa7KxCCJCB2mQ2PQHcOdRABECec8Lc+KeKiYmoKq2krJC0Egg2nO0taAoF+mW2sQ2eUJePVDOKbThR5LRHFcUsPbQ6rc/H0Ht2JMBCC8E8WppdN5TO1tWvYWicT7XQETviETF4KVaf3osSx9R40vObcOBvrcx9cINbUJcK9lpn3k9lycDaVC8miSKmbGHUTgRSKACtMDqIL2TBY3tTVA8Ct1XgA/ZJiWpJbOv3uicu1sz+ZTRkl4E9srG1pqBt3mHnwH4vgAzewfgtQN6pKNqlZHdGlz122Rpu7LsziXLppZu0uYAv9lGpN0CN8Vs5PIGLQeS+21sm+sydJkNAtl4eyprP3eBh4s9qlIvdBlvfHKEELYsCGu+linwLGN/7gjsMMcfi6sfDT8LG4Pgzcwmpl9gHBPLoiruWTMbLip8zpN4Kjj52uHFCHnB4y5Wb7klxQeJYb6PHMPVPQExUSFjXFUQMub75y2eIThhrPfyoblknOAJ15eya6kmc7VAu+M8h6KIkUWQ/jdnjXMwp4vt0hXNFcnDd4wF2rqFFcIrkNVDf+WHHV7qE8DYeBA8zfywZUSpsbk5vE/Pz20p9xx+sfpIVPl/CTaSnWXVK7w7GPhpWbLP9NVHN9RJ7Z4rEqq1iJYCleX5v/4uowyABld5AiQGRNemSAmETvvI49NI5KY4VSu5BA0T3DvKy7X/2pmaHM47rmu2QPeJmO0bVND1Z7rauicaAgexzrZYFuKwUq8LRcHLurOUFjosig4ZFAo+zuMhl+fT9eJV0htLr6zEgsvU8uJf4zTOCDD7pNpz1bimYg1fWS3YCwV1hUwQO55"
-        b"zPPgLJIuCgnJJH8xWOhl5nTsRmW5ijuvZGEKfjHC2wBW5CTC0MTQp6szb/hNwwMuGuNnGOJJvj1p/CUNulu/j6iZH+5N6XEKWvIkESZjGi6Bm2aTaIAxsx3A5u1AiiB4s/FHcm41YLrFdl6ILuXeQ3IXicx4QjbSPyX1dYtsbakrKHLsNqd/Q3nYNwig3RwDMvdaqUFzna/9gNjnGCdoUpwU17y58q1rph03wVva+hnnedYF+Y1VKvmeD6+uttO+W4yEI1bk5LIZNTgUqYkZ3Hf2S0eC6la/wfNzAMVUmHBZz1PKEx6vChgwvn+LfbAcPPdXKkZqGUOfIwVi+1O3u6vshjz5Ph/49iFmpqbf33pV9jrW9wY/JMSsP88CZLOWdWXZ4ngbyHYD2CiMzzr+5oPl53O7pdu0dMFp3AfcX4c7Gnk4Vup4oBylQ/IwWdDZ209ihsHrtZJ7qBESl3PQIaiUJYbsIoiQFHm/lVSAf9Z8DMmMMBP0EfRUwW72hVzAXbs4crAq+gSsVuzLtUh1yIXyA04M0eEHK05RoBbGUwQ7RgRyeE/+JXI2cbLpEm0/qE6btFtlBG6WX0KSOpmg+CsQRzuuRcGK2Y127eERVslxDHSNlG1Y2kTEUBw4X0NaQAjw5HG/OpRrjZtZcajcsUhKVeeXkFtNNCWtm+QG6q62T5U/UbhQDshGk3hfi0KLdeTJUtPvTunKoybiMQncVOKmMbSzE1AWYAUfWXVZsnX7HaY9fV7L2lRvd2ztSsgnF+QbzwSBNU8zHpf3Gy7Ud32A0OvpGTMEABKX7m0E1LoXbijZdCzqq5evQOGTMHa27BTxS8VeI1/jZlCd0NW8p22ma8Q+olfvbBETrnWBmRixxD2y2PjSKL5XGKsWsEqzNSUZ02372AyfJuVdJ7IM/Z/Njjb8i+zG7V5yp93L2NUzrlhPDw+pMVAtRaM8+fYxX+zYj9wa1tLMzylb7OWhiAWGblUwlNnnwjfUxvhnsAZm++HjhQQ+YaaGoOKRApbk"
-        b"ONRTRGzyjWWe2FraZGYs9FnpsMw3Y73GyzKvchXdQJrPUrlvOdmVjuu+10WBmNXYmOk+OEsuEkqdeiTFyO6utIvQYNTMRzWHOE6Ici5gZgYWND0qe9Ra+OO8lG66rN/rEHqC/0xUXT77qo/1o9Ca9xH8sqXJEaLhxPXTmal54Yr3DruPbOJoEj0SmUkUhlmWo1f0VbhL8YsJRIhPhwX9M33hfkIq4fzb7tF4kVGG3nsq9YXFSMf94wwNIXTAdWSYXhdsYc2PBAq3VWEQEbs4M3wXXjthhZ347PUE2BrUCuezSgQckj5JfRbT+ZN7KItleZ1B/WfBTWWGQLGdOfRP7Q+m7nHrBSQYNV6wXadkuHmSd6C8jS+CrdcavfW1ph1VpxXPUG39XZJd3iSPH9eMR10DD/cY8/kJqAFGqRyNJ6vo9dbk01alYVBbOyWtLwuCF/yGEkgl+sTBxBf3NREbJ6eCc8VAztWBFB77vI6QomMs86rIeY8qy4VRfTvuG5SMwPs/NztgXl5SHpCABr6O2mp2bM2y5VTFVdyfYfMPSf1JSWnFtQtvA2lP0QFAjfDpDfUTuokciH367P0QkkniEJw2VgtS934vqbgpjm1+ioEeqAGnj/NqFDOZyxfuJ1weFXI2Atn0nRZKE1/PL/QhwCHTOAAVkgjLWOoeLcw0zF0mMNjS+ne0T8Ua9CxhzC/KAKLexst/PmoSzaKXBlcAyNxPc3lDstyNSg2c/7nxotThVJzU8YfI+CvLi81j5oGb6taifPH4sUYDntZKBYqKaQOynD5FDw67eWyJXEssK6JgYl7gjgVzNn7CjBd1FO1eKwSNbudnAdsh6EiMMdWGEGefMgmKqDBhjskVt3LpY6/e91zulJYT4SBfPdLRc3DiR+lW5fOJxtkOCUKc2bTgd9cxL+/YphBME7vMA6719wZMHs+C2TY8HzfoL0Y1Z7P33T1pU8np1A2wmw0F6FOimRgRSwLdjfeeOKk/j/YYV6+MwFChj6N25VqBfkZhlaYW"
-        b"4mujoC0QeSY1JWzJYobyhFSb/7CiNoWanubDwvsE16LGtZbLmcdM6u1wF+YeebFLo7ZlZL0B9kJr2FMt0GrvbyTrez929CEzAaWj4pMcpKsE/RjsubNAFmFOHvVQhhb8AdN2ewyAZxc7MLUSSkJF2ZVLJ1yOMOPA369CzDgldskFkqleTPCsE+nphlmDp56SE0ODJwSHGNV+gTi0NS/CuPzL22ISguvImlMmxynA7EAFkwjfmzLbJkGE5bNp1OPdLgUrtHN2IJxTW2Lh3AfrUeGAAirETpUjv/z2goCqym4DCaMFkHv+FTVwzDOU6tURg+j1bHLN81Fq3xzDznZo4I5MJhnAb/w3WTk3szds0vRVaSFhjsJlii8cyNKmiGvwwI7uo7USTb9RbBzS7yQZanneUAcrpSaPeJlw0v6InIfkdkGM+javkOhtTikIrZ8+UzetWrZd0LhuXyU9jYun2lqREmgxUSjbKCHJ1JSbHvpGT0PQnOKMsZ9RkmPgpb0K1MjO0t+dAbxmLJpB21gpZVbJZp5m6trOtCEhVui2jjQdUSFhtQ4wvS3v4HrwTh3EkT2d9BuQmrC/+IWT7JjrYGbkz0ZhrKG/cga2IbESzTX55DtSzrsaMSQCAO91Y8nzF0BDodGNVMPMgoqupeTLb5XWJUjKR9EJe2dnxfO5YvgAdje2P76tNDDJUDhaDb9sNdPCMtQw4tj4we2+1iK23bek7TBOSD5t9kp+S5ybo+rAgIARYlTY7XDEHN8mLZqnv+NyGZ7r9E6bEci5irJcsaz1IemawZ5RVoEc73OfS6P9JY2xu2UEf2sO/Ty7cFUezx+6imrtiLb6M/N/NlsNg/i/27P0uXPFjxZ+Vx/3f+uhVBJ0j+KNoz6/Xq7fILhx4qlpLlBzxiqnIwD3zk5Vv4k6oSGvf39jKJvcWN+oi+9rUjf9QE2p7PMs0oqNH/zrSGf9hBXti1lwy7gG7uPnOrfYej8Gb2Ce0SaLPFVi1VjvRcuJrwHV5QVWahBtCH20"
-        b"q014mJFXoYttaBqesIagm1/vI+RHknflN4lu0r2UV8HVMSxAagmDM2HXOJ/hZeY+I5SBAx8dj4/87TpunQ5nsJM3wO8zHz9eEJyWhlaz+KstCx8VkDrdXY3+YJfoNjOuz+DlVI6o/0/mILHY9eQWi9Pm4kO/f4mdy8xFpYebYxVY8x8Lgb+jNj45jmdC7jYIXUf973wIGgRm+35i7UrrFxz6smNUmQYPxo9QmC6X6h2asrz5uRaJrJmYK1PNSSSNfFjW3ekXBOMztZfYkq0xJPkwLQAZlXymr4H4zGGDh3jGrHnf7oJlRQVyR3HxFWWKPU1zgWSWbpCBNdzIQOb5ZNWPRzCdUrw3QA5tj7IqM5UHxJmakqLDQEglcts/lZLSwdw3Ak+QU28Y9q8S/ad5dmV4H6EaO5vcEIxOnkDZfcCHKpTHDOGWMCCaCeLvcBmpmKRMGEPGNAMuA1crBfkOBBOERr8/TWek7mfED5PuJS2WnLvco/+bFrifIYUPWAcDUieFmXDzfo7zCD0nfaXTBYyB15V6ESq0I6h+b7eOXXsAqH+2AiZMppNp7dvJADX1vPZcamtHeW6SOnlCja6rI773M6zKR9oOj0JQQnHjR8tgkn0Xj/kyxtafjQ3oN+iPEiaiew//5lDoH+uOBjYJDi/MNnr8PpHKB53p73RDFc0PGG+iN6ytwICjNWEiTU6gCdIrhvud0/KUXjqvZf6GefmKRwupM0MBeZsSo4oelxmvOrE3NsThIkMCLGXb5XDPd6YxPPnqwvJRTuStwVe8HdpNKWhxNSFkL4g77ug2x1+qV4uZ0R4Snfu0gkTbPqFHqIQClVjPzLNwWXqmSsIkfsNFCb2gugLRAR6gFv7tXru5BJ5WL7WlWyjVrkvhEGhYt9rm73uriTnW/wzbsh79DwAV0mvTF6viybKvCXbPAcGAkfnO5h900hlronP2g1OKYst0UjMJt2SjFIMCXkN6zacE0nyoW9OHGhEZyLTMS8Rk/tUNdFJmdlVVFSjT+dbS"
-        b"fy+xCo7+VnPc3N9lCANEbwFWxKgn4OUwPgtGNCSsgyYjRQALxhKXpLxy3kOd7YAMX2DazWZIctGrF6QOtXzH/nzXHF8BfumEexZ/W7mZwfrd51+T5nGZsFsPdOfXIvISsit+KraEXjzaIOPvbgKUBfq2BZbAW/AlPb1/nOkivKO7WGYze29zSnaDbluOWNPLuM/Eze4dosp8j3WnJrim5+xFQEimQS2LwdIu1hOpqRv5ATh8iQ9liEgZ7UelF8+bKTbDA2YyUHNSne1QUfeSEX9KEVI9B2x3V4GjDxSG1Eh7tktGdfS6DRj6eDwAAAAArdIHj0b7encAAekfq2EAANeh0cOxxGf7AgAAAAAEWVo="
+        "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"
+        "/jGZUAABth/yYwAAs4+Ii7HEZ/sCAAAAAARZWg=="
     ),
 }
 
